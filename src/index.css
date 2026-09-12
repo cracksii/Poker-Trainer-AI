@@ -1,0 +1,199 @@
+@import "tailwindcss";
+
+:root {
+  --felt-green: #1a5c2e;
+  --felt-dark: #0f3d1e;
+  --table-border: #8b6914;
+  --card-white: #f5f5f0;
+  --chip-gold: #ffd700;
+  --chip-red: #dc2626;
+  --chip-blue: #2563eb;
+  --chip-green: #16a34a;
+  --chip-black: #1f2937;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: #0a0a0a;
+  color: #e5e5e5;
+  overflow-x: hidden;
+}
+
+/* Card styling */
+.card {
+  @apply inline-flex items-center justify-center rounded-lg font-bold shadow-lg;
+  width: 48px;
+  height: 68px;
+  font-size: 14px;
+  background: var(--card-white);
+  color: #1a1a1a;
+  border: 1px solid #d4d4d4;
+  transition: transform 0.2s ease;
+}
+
+.card:hover {
+  transform: translateY(-4px);
+}
+
+.card.red {
+  color: #dc2626;
+}
+
+.card.black {
+  color: #1a1a1a;
+}
+
+.card.face-down {
+  background: linear-gradient(135deg, #1e40af 0%, #1e3a8a 50%, #1e40af 100%);
+  background-size: 10px 10px;
+  border: 2px solid #60a5fa;
+  color: transparent;
+}
+
+/* Poker table */
+.poker-table {
+  background: radial-gradient(ellipse at center, var(--felt-green) 0%, var(--felt-dark) 70%);
+  border: 8px solid var(--table-border);
+  box-shadow: 
+    0 0 40px rgba(0, 0, 0, 0.5),
+    inset 0 0 60px rgba(0, 0, 0, 0.3);
+  border-radius: 50%;
+}
+
+/* Player seat */
+.player-seat {
+  @apply absolute flex flex-col items-center;
+  transition: all 0.3s ease;
+}
+
+.player-info-box {
+  padding-top: calc(var(--spacing)) !important;
+  padding-bottom: calc(var(--spacing)) !important;
+  padding-inline: calc(var(--spacing) * 4) !important;
+}
+
+.player-seat.active {
+  @apply scale-105;
+}
+
+.player-seat.folded {
+  @apply opacity-40;
+}
+
+.player-seat.eliminated {
+  @apply opacity-20 grayscale;
+}
+
+/* Chip styling */
+.chip {
+  @apply inline-flex items-center justify-center rounded-full font-bold text-xs;
+  width: 24px;
+  height: 24px;
+  border: 2px dashed rgba(255, 255, 255, 0.3);
+}
+
+/* Action buttons */
+.action-btn {
+  @apply px-6 py-3 rounded-xl font-bold text-lg transition-all duration-200 cursor-pointer;
+  @apply disabled:opacity-40 disabled:cursor-not-allowed;
+}
+
+.action-btn.fold {
+  @apply bg-red-700 hover:bg-red-600 text-white;
+}
+
+.action-btn.check-call {
+  @apply bg-blue-700 hover:bg-blue-600 text-white;
+}
+
+.action-btn.raise-bet {
+  @apply bg-green-700 hover:bg-green-600 text-white;
+}
+
+/* Analysis panel */
+.analysis-panel {
+  @apply bg-gray-900/95 backdrop-blur-sm rounded-xl border border-gray-700 p-4;
+}
+
+.rating-optimal { @apply text-green-400; }
+.rating-good { @apply text-green-300; }
+.rating-acceptable { @apply text-yellow-400; }
+.rating-suboptimal { @apply text-orange-400; }
+.rating-mistake { @apply text-red-400; }
+.rating-blunder { @apply text-red-600; }
+
+/* Animations */
+@keyframes dealCard {
+  from { transform: translateY(-100px) rotate(-10deg); opacity: 0; }
+  to { transform: translateY(0) rotate(0); opacity: 1; }
+}
+
+@keyframes chipPopIn {
+  0% { transform: scale(0.35); opacity: 0; }
+  65% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 5px rgba(34, 197, 94, 0.5); }
+  50% { box-shadow: 0 0 20px rgba(34, 197, 94, 0.8); }
+}
+
+.deal-animation {
+  animation: dealCard 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.chip-animation {
+  animation: chipPopIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.active-glow {
+  animation: pulse-glow 2s ease-in-out infinite;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1a1a1a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #4a4a4a;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #6a6a6a;
+}
+
+/* Custom Spacing Rules for Main Menu */
+.max-w-5xl.relative.z-10 > div {
+  padding-top: 40px !important;
+  padding-bottom: 40px !important;
+}
+
+.max-w-5xl.relative.z-10 > div:nth-child(2),
+.max-w-5xl.relative.z-10 > div:nth-child(3) {
+  padding-top: 20px !important;
+  padding-bottom: 20px !important;
+}
+
+.launch-game-wrapper {
+  padding-top: 20px !important;
+}
