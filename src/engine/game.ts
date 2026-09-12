@@ -224,6 +224,25 @@ export class GameEngine {
         const maxBet = Math.max(...this.state.players.map(p => p.currentBet));
         const toCall = maxBet - player.currentBet;
         const canCheck = toCall === 0;
+
+        const active = this.state.players.filter(p => !p.isEliminated && !p.folded);
+        if (active.length <= 1) return [];
+
+        const ableToAct = active.filter(p => !p.allIn && p.chips > 0);
+        if (ableToAct.length <= 1) {
+            // At most one player has chips left.
+            if (canCheck) {
+                return ['check'];
+            }
+            // Facing an all-in bet: player can fold or call/all_in
+            const actions: ActionType[] = ['fold'];
+            if (player.chips <= toCall) {
+                actions.push('all_in', 'call');
+            } else {
+                actions.push('call');
+            }
+            return actions;
+        }
         
         const actions: ActionType[] = ['fold', 'all_in'];
         if (canCheck) {
@@ -246,13 +265,15 @@ export class GameEngine {
         // Check if everyone has matched the maximum bet
         const unactedPlayers = active.filter(p => p.currentBet < maxBet && !p.allIn && p.chips > 0);
         if (unactedPlayers.length > 0) return false;
+
+        const ableToAct = active.filter(p => !p.allIn && p.chips > 0);
+        if (ableToAct.length <= 1) return true;
         
         // Check if everyone able to act has made at least one action this street
         const streetIdx = ['preflop', 'flop', 'turn', 'river'].indexOf(this.state.currentStreet);
         const currentActions = this.state.actions[streetIdx] || [];
         const playersWhoActed = new Set(currentActions.map(a => a.playerId));
         
-        const ableToAct = active.filter(p => !p.allIn && p.chips > 0);
         for (const p of ableToAct) {
             if (!playersWhoActed.has(p.id)) return false;
         }
@@ -274,14 +295,8 @@ export class GameEngine {
             this.determineWinners();
             return;
         }
-        
+
         const ableToAct = active.filter(p => !p.allIn && p.chips > 0);
-        
-        if (ableToAct.length <= 1) {
-            // Synchronous fallback (async pacing handled by gameStore via dealNextRunoutStreet)
-            while (this.dealNextRunoutStreet()) {}
-            return;
-        }
 
         if (this.state.currentStreet === 'preflop') {
             this.dealFlop();
@@ -293,6 +308,13 @@ export class GameEngine {
             this.dealRiver();
             this.state.currentStreet = 'river';
         } else {
+            this.state.phase = 'showdown';
+            this.determineWinners();
+            return;
+        }
+
+        // If at most 1 player can act and 5 community cards are out, proceed directly to showdown!
+        if (ableToAct.length <= 1 && this.state.communityCards.length >= 5) {
             this.state.phase = 'showdown';
             this.determineWinners();
             return;
@@ -323,11 +345,19 @@ export class GameEngine {
     isAllInRunout(): boolean {
         const active = this.state.players.filter(p => !p.isEliminated && !p.folded);
         if (active.length <= 1) return false;
+        
+        // Critical fix: An all-in runout can ONLY happen if the current betting round is completely settled!
+        if (!this.isRoundComplete()) return false;
+
         const ableToAct = active.filter(p => !p.allIn && p.chips > 0);
-        return ableToAct.length <= 1 && this.state.communityCards.length < 5;
+        return ableToAct.length <= 1 && this.state.phase !== 'showdown' && this.state.phase !== 'hand_complete';
     }
 
     dealNextRunoutStreet(): boolean {
+        // Ensure any uncollected bets are swept into pots and bets reset
+        this.calculatePots();
+        this.state.players.forEach(p => p.currentBet = 0);
+
         if (this.state.communityCards.length >= 5 || this.state.phase === 'showdown' || this.state.phase === 'hand_complete') {
             this.state.currentStreet = 'river';
             this.state.phase = 'showdown';
@@ -367,9 +397,7 @@ export class GameEngine {
             if (amountToContribute > 0) {
                 let currentPot = this.state.pots[this.state.pots.length - 1];
                 
-                // If the current pot has players that folded, they are still eligible for it but won't win
-                // If a player is all-in at this level, we need to create a new side pot after this contribution
-                const contributors = this.state.players.filter(p => p.currentBet >= bet.amount);
+                const tierContributors = this.state.players.filter(p => p.currentBet >= bet.amount && !p.folded);
                 
                 let potSum = 0;
                 this.state.players.forEach(p => {
@@ -380,13 +408,21 @@ export class GameEngine {
                 });
                 
                 currentPot.amount += potSum;
-                currentPot.eligiblePlayerIds = contributors.map(p => p.id);
                 
-                // If this bet is from an all-in player, any future bets need a new pot
+                // Preserve all active eligible players who have not folded
+                const existingEligible = currentPot.eligiblePlayerIds.filter(id => {
+                    const pl = this.state.players.find(p => p.id === id);
+                    return pl && !pl.folded;
+                });
+                const merged = Array.from(new Set([...existingEligible, ...tierContributors.map(p => p.id)]));
+                currentPot.eligiblePlayerIds = merged;
+                
+                // If this bet is from an all-in player and someone bet more, create a new side pot for the excess
                 if (bet.p.allIn && bet.amount < Math.max(...this.state.players.map(p => p.currentBet))) {
+                    const higherEligible = this.state.players.filter(p => p.currentBet > bet.amount && !p.folded).map(p => p.id);
                     this.state.pots.push({
                         amount: 0,
-                        eligiblePlayerIds: []
+                        eligiblePlayerIds: higherEligible
                     });
                 }
                 previousBet = bet.amount;

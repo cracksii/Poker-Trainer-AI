@@ -8,6 +8,7 @@ interface ActionPanelProps {
   maxRaise: number;
   potSize: number;
   smallBlind: number;
+  playerStack?: number;
   onAction: (action: ActionType, amount?: number) => void;
   onRequestTip?: () => void;
   showTipButton?: boolean;
@@ -20,13 +21,14 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({
   maxRaise,
   potSize,
   smallBlind,
+  playerStack,
   onAction,
   onRequestTip,
   showTipButton
 }) => {
   const [raiseAmount, setRaiseAmount] = useState<number>(minRaise);
   const [digitBuffer, setDigitBuffer] = useState<string>('');
-  const bufferTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const bufferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Computed rounded bet amount (nearest multiple of smallBlind, or 0 if < SB/2)
   const currentRounded = useMemo(() => {
@@ -180,20 +182,29 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({
     <div className={`fixed bottom-0 left-0 right-0 bg-gray-900 border-t border-gray-700 p-4 z-50 shadow-2xl transition-opacity duration-300 ${!isPlayerTurn ? 'opacity-50 pointer-events-none' : ''}`}>
       <div className="max-w-5xl mx-auto flex flex-col md:flex-row gap-6 items-center justify-between">
         
-        {/* Info & Assistance */}
-        <div className="flex flex-col gap-2 min-w-[200px]">
+        {/* Info & Assistance & Exact Stack */}
+        <div className="flex flex-col gap-1.5 min-w-[180px]">
+          {playerStack !== undefined && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-gray-400 font-semibold uppercase tracking-wider">Stack:</span>
+              <span className="text-emerald-400 font-mono font-bold text-base tracking-tight">
+                ${playerStack.toLocaleString('en-US')}
+              </span>
+            </div>
+          )}
+
           {toCall > 0 && showTipButton && (
-            <div className="text-sm text-gray-300">
+            <div className="text-xs text-gray-300">
               <span className="text-gray-500">Pot Odds: </span>
               <span className="font-mono">{potOdds.toFixed(1)}%</span>
-              <span className="text-gray-500 text-xs ml-1">(need {potOdds.toFixed(1)}% equity to call)</span>
+              <span className="text-gray-500 text-[10px] ml-1">({potOdds.toFixed(1)}% req)</span>
             </div>
           )}
           
           {showTipButton && onRequestTip && (
             <button 
               onClick={onRequestTip}
-              className="flex items-center gap-2 text-yellow-400 hover:text-yellow-300 text-sm font-bold bg-yellow-900/30 px-3 py-1.5 rounded-lg border border-yellow-700/50 transition-colors w-max"
+              className="flex items-center gap-1.5 text-yellow-400 hover:text-yellow-300 text-xs font-bold bg-yellow-900/30 px-2.5 py-1 rounded-lg border border-yellow-700/50 transition-colors w-max mt-0.5"
             >
               💡 Get Tip
             </button>

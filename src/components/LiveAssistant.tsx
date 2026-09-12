@@ -86,7 +86,7 @@ export const LiveAssistant: React.FC<any> = ({ tip, onClose }) => {
               <div className="flex justify-between items-center text-xs">
                 <span className="text-amber-400 font-bold uppercase text-[10px]">Outs Aufschlüsselung</span>
                 <span className="text-[10px] text-gray-400">
-                  {analysis.handStructure.outCategories.map(c => `${c.name}: +${c.outsCount}`).join(', ')}
+                  {analysis.handStructure.outCategories.map((c: any) => `${c.name}: +${c.outsCount}`).join(', ')}
                 </span>
               </div>
               

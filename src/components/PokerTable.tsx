@@ -5,8 +5,6 @@ import { CardDisplay } from './CardDisplay';
 
 import { useGameStore } from '../store/gameStore';
 
-export interface BetOffset { x: number; y: number; ax?: number; ay?: number; }
-
 export interface BetOffset { dx: number; dy: number; }
 
 // Hardcoded absolute pixel offsets (dx, dy) from the center of each player seat, tuned per position
@@ -88,6 +86,8 @@ interface PokerTableProps {
   activePlayerIndex: number;
   showAllCards?: boolean;
   betOffsetScales?: BetOffset[];
+  overrideShowdownResults?: { playerId: string; amount: number; handEval?: any }[] | null;
+  className?: string;
 }
 
 export const PokerTable: React.FC<PokerTableProps> = ({ 
@@ -97,9 +97,12 @@ export const PokerTable: React.FC<PokerTableProps> = ({
   dealerIndex, 
   activePlayerIndex,
   showAllCards = false,
-  betOffsetScales
+  betOffsetScales,
+  overrideShowdownResults,
+  className
 }) => {
-  const showdownResults = useGameStore(state => state.showdownResults);
+  const liveShowdownResults = useGameStore(state => state.showdownResults);
+  const showdownResults = overrideShowdownResults !== undefined ? overrideShowdownResults : liveShowdownResults;
 
   // Calculate positions around the ellipse
   const positions = useMemo(() => {
@@ -129,7 +132,7 @@ export const PokerTable: React.FC<PokerTableProps> = ({
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto aspect-[2/1] relative my-16">
+    <div className={`w-full max-w-5xl mx-auto aspect-[2/1] relative ${className || 'my-16'}`}>
       {/* Table Surface */}
       <div className="absolute inset-0 poker-table flex flex-col items-center justify-center">
         

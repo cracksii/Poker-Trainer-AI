@@ -23,8 +23,8 @@ function computeScore(handRank: HandRank, bestCards: Card[]): number {
     let multiplier = 100000000;
     for (let i = 0; i < 5; i++) {
         let val = rankValue(bestCards[i].rank);
-        // Handle low Ace in A-5 straight
-        if (bestCards[i].rank === 'A' && i > 0 && rankValue(bestCards[1].rank) === 5) {
+        // Handle low Ace in A-5 straight (wheel)
+        if (handRank === HandRank.STRAIGHT && bestCards[i].rank === 'A' && i === 4) {
             val = 1;
         }
         score += val * multiplier;

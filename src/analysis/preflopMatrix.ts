@@ -169,9 +169,9 @@ export function classifyPreflopHand(card1: Card, card2: Card): PreflopHandInfo {
         notation,
         tier: 6,
         category: 'Marginal Suited',
-        description: 'Weak suited hand. Playable for steals on the Button or cheap multiway flops.',
+        description: 'Weak suited hand. Playable for steals on the Button, Small Blind vs BB, or cheap multiway flops.',
         score: 35,
-        playableFrom: ['BTN', 'BB']
+        playableFrom: ['BTN', 'SB', 'BB']
       };
     }
     return {

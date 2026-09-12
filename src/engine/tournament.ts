@@ -107,7 +107,7 @@ export class TournamentManager {
                 player.allIn = false;
                 this.state.placements.push({
                     playerId: player.id,
-                    position: activePlayersCount - this.state.placements.length
+                    position: this.handState.players.length - this.state.placements.length
                 });
             }
         }

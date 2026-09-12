@@ -97,6 +97,8 @@ export interface TournamentConfig {
   blindLevels: BlindLevel[];
   handsPerLevel: number;
   postflopTrainer?: boolean;
+  useAnte?: boolean;
+  startBigBlind?: number;
 }
 
 export interface TournamentState {
@@ -114,7 +116,7 @@ export type GameMode = 'standard' | 'interactive' | 'assisted';
 // Hand History (for review)
 export interface HandSnapshot {
   handNumber: number;
-  players: { id: string; name: string; chips: number; holeCards: Card[]; botStyle?: BotStyle }[];
+  players: { id: string; name: string; chips: number; holeCards: Card[]; botStyle?: BotStyle; isEliminated?: boolean }[];
   communityCards: Card[];
   pots: Pot[];
   actions: PlayerAction[][];
@@ -129,7 +131,8 @@ export interface TournamentHistory {
   mode: GameMode;
   config: TournamentConfig;
   hands: HandSnapshot[];
-  finalPlacement: number;
+  finalPlacement: number | 'DNF';
+  isDNF?: boolean;
   playerDecisions: DecisionRecord[];
 }
 
@@ -202,4 +205,6 @@ export interface AnalysisContext {
   street: Street;
   actions: PlayerAction[][];  // history of actions this hand
   blindLevel: BlindLevel;
+  canRaise?: boolean;
+  validActions?: ActionType[];
 }

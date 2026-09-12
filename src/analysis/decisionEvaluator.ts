@@ -56,6 +56,13 @@ export function evaluateDecision(
   const potOdds = calculatePotOdds(pot, toCall);
   const impliedOdds = 0;
 
+  // Determine if raising/betting is legally possible (e.g. not facing an all-in heads up)
+  const canRaise = context.canRaise !== undefined 
+    ? context.canRaise 
+    : (context.validActions 
+        ? (context.validActions.includes('raise') || context.validActions.includes('bet'))
+        : (playerChips > toCall));
+
   let optimalAction: ActionType = 'fold';
   let optimalAmount = 0;
   let foldEv = 0;
@@ -95,8 +102,11 @@ export function evaluateDecision(
       // Unopened or limped pot (toCall <= bigBlind)
       const canStealFromLatePos = preflopInfo.tier <= 5 && ['CO', 'BTN', 'SB'].includes(pos);
       const canStealBtnTier6 = preflopInfo.tier <= 6 && isPlayableFromPosition && pos === 'BTN';
+      // Blind vs Blind (SB vs BB unopened): Stealing range is very wide against only 1 remaining opponent
+      const isBlindVsBlind = pos === 'SB' && opponentCount === 1;
+      const canStealBvB = isBlindVsBlind && (preflopInfo.tier <= 6 || equity >= 0.50);
 
-      if (preflopInfo.tier <= 3 || (preflopInfo.tier <= 4 && isPlayableFromPosition) || canStealFromLatePos || canStealBtnTier6) {
+      if (preflopInfo.tier <= 3 || (preflopInfo.tier <= 4 && isPlayableFromPosition) || canStealFromLatePos || canStealBtnTier6 || canStealBvB) {
         optimalAction = 'raise';
         optimalAmount = standardRaiseSize;
         raiseEv = Math.round((probAllFold * pot + (1 - probAllFold) * ((equity * (pot + standardRaiseSize)) - ((1 - equity) * standardRaiseSize))) * 10) / 10;
@@ -114,11 +124,19 @@ export function evaluateDecision(
       // Facing a raise (toCall > bigBlind)
       if (preflopInfo.tier === 1) {
         // 3-Bet premium
-        optimalAction = 'raise';
-        optimalAmount = standardRaiseSize;
-        raiseEv = Math.round((probAllFold * pot + (1 - probAllFold) * ((equity * (pot + standardRaiseSize)) - ((1 - equity) * standardRaiseSize))) * 10) / 10;
-        if (raiseEv <= 0) raiseEv = 15.0;
-        callEv = Math.round(calculateExpectedValue(equity, pot, toCall) * 10) / 10;
+        if (canRaise) {
+          optimalAction = 'raise';
+          optimalAmount = standardRaiseSize;
+          raiseEv = Math.round((probAllFold * pot + (1 - probAllFold) * ((equity * (pot + standardRaiseSize)) - ((1 - equity) * standardRaiseSize))) * 10) / 10;
+          if (raiseEv <= 0) raiseEv = 15.0;
+          callEv = Math.round(calculateExpectedValue(equity, pot, toCall) * 10) / 10;
+        } else {
+          // Cannot raise (e.g. opponent is all-in) -> Call is optimal
+          optimalAction = 'call';
+          optimalAmount = toCall;
+          callEv = Math.round(calculateExpectedValue(equity, pot, toCall) * 10) / 10;
+          raiseEv = callEv;
+        }
       } else if (preflopInfo.tier <= 3 || (preflopInfo.tier <= 4 && equity >= potOdds)) {
         // Flat call or 3-bet
         optimalAction = 'call';
@@ -163,7 +181,7 @@ export function evaluateDecision(
       // Can check for free (callEv = equity * pot)
       // Bet only if Bet EV > Check EV and hand has sufficient strength or strong draw
       const isStrongHandOrDraw = equity >= 0.55 || (handStructure && handStructure.totalOuts >= 8);
-      if (raiseEv > callEv && isStrongHandOrDraw) {
+      if (raiseEv > callEv && isStrongHandOrDraw && canRaise) {
         optimalAction = 'bet';
         optimalAmount = raiseAmount;
       } else {
@@ -176,7 +194,7 @@ export function evaluateDecision(
       }
     } else {
       // Facing a bet (toCall > 0)
-      if (raiseEv > callEv + 5 && equity >= 0.65) {
+      if (raiseEv > callEv + 5 && equity >= 0.65 && canRaise) {
         optimalAction = 'raise';
         optimalAmount = raiseAmount;
       } else if (equity >= potOdds) {
@@ -187,6 +205,12 @@ export function evaluateDecision(
         optimalAmount = 0;
       }
     }
+  }
+
+  // Absolute safety guard: If optimalAction is aggressive but raising/betting is impossible, fall back to call or check
+  if (['raise', 'bet'].includes(optimalAction) && !canRaise) {
+    optimalAction = toCall > 0 ? 'call' : 'check';
+    optimalAmount = toCall > 0 ? toCall : 0;
   }
 
   // 4. Rate Player Action

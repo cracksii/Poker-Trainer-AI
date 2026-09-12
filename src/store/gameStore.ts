@@ -2,16 +2,15 @@ import { create } from 'zustand';
 import { 
   GameMode, HandState, TournamentState, TournamentConfig, 
   DecisionAnalysis, ActionType, HandSnapshot, 
-  TournamentHistory, Player, BotStyle, HandEvaluation, AnalysisContext 
+  TournamentHistory, DecisionRecord, Player, BotStyle, HandEvaluation, AnalysisContext 
 } from '../types/index';
 import { TournamentManager } from '../engine/tournament';
 import { BOT_PROFILES, getRandomBotNames } from '../bots/profiles';
 import { makeBotDecision } from '../bots/decisionEngine';
 import { evaluateDecision } from '../analysis/decisionEvaluator';
-import { generateLiveTip } from '../analysis/explanations';
 import { calculatePlayerPosition } from '../analysis/preflopMatrix';
 import { 
-  saveTournamentHistory, loadTournamentHistories, generateTournamentId 
+  saveTournamentHistory, loadTournamentHistories, deleteTournamentHistory, generateTournamentId 
 } from './handHistory';
 
 export interface ShowdownResult {
@@ -69,6 +68,7 @@ export interface GameStore {
   loadSavedTournaments: () => void;
   
   skipToHandComplete: () => void;
+  leaveTournament: (shouldSave?: boolean) => string | null;
   // Utility
   addLog: (message: string) => void;
   reset: () => void;
@@ -191,6 +191,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       if (history) {
         history.finalPlacement = tournamentState.placements.find(p => p.playerId === 'human')?.position || 0;
         saveTournamentHistory(history);
+        get().loadSavedTournaments();
       }
       return;
     }
@@ -199,7 +200,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const snapshot: Partial<HandSnapshot> = {
         handNumber: handState.handNumber,
         players: handState.players.map(p => ({
-          id: p.id, name: p.name, chips: p.chips, holeCards: [], botStyle: p.botStyle
+          id: p.id, name: p.name, chips: p.chips, holeCards: [...p.holeCards], botStyle: p.botStyle, isEliminated: p.isEliminated
         })),
         communityCards: [],
         pots: [],
@@ -241,27 +242,52 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const activePlayer = handState.players[handState.activePlayerIndex];
     if (activePlayer.type !== 'human') return;
 
-    let analysis: DecisionAnalysis | null = null;
-    if (mode === 'interactive') {
-      const playerPos = calculatePlayerPosition(
-        handState.dealerIndex,
-        handState.activePlayerIndex,
-        handState.players.length
-      );
-      const context: AnalysisContext = {
-        holeCards: activePlayer.holeCards,
-        communityCards: handState.communityCards,
-        pot: handState.pots.reduce((sum, p) => sum + p.amount, 0) + handState.players.reduce((sum, p) => sum + p.currentBet, 0),
-        toCall: Math.max(...handState.players.map(p => p.currentBet)) - activePlayer.currentBet,
+    const playerPos = calculatePlayerPosition(
+      handState.dealerIndex,
+      handState.activePlayerIndex,
+      handState.players.length
+    );
+    const validActions = engine.getValidActions(activePlayer.id);
+    const canRaise = validActions.includes('raise') || validActions.includes('bet');
+
+    const context: AnalysisContext = {
+      holeCards: activePlayer.holeCards,
+      communityCards: handState.communityCards,
+      pot: handState.pots.reduce((sum, p) => sum + p.amount, 0) + handState.players.reduce((sum, p) => sum + p.currentBet, 0),
+      toCall: Math.max(...handState.players.map(p => p.currentBet)) - activePlayer.currentBet,
+      playerChips: activePlayer.chips,
+      opponentCount: handState.players.filter(p => !p.isEliminated && !p.folded && p.id !== activePlayer.id).length,
+      position: playerPos,
+      street: handState.currentStreet,
+      actions: handState.actions,
+      blindLevel: manager.state.config.blindLevels[manager.state.currentLevelIndex],
+      validActions,
+      canRaise
+    };
+    
+    const analysis = evaluateDecision(context, { action, amount });
+
+    const decisionRecord: DecisionRecord = {
+      handNumber: handState.handNumber,
+      street: handState.currentStreet,
+      action: { playerId: 'human', action, amount, timestamp: Date.now() },
+      gameState: {
+        communityCards: [...handState.communityCards],
+        holeCards: [...activePlayer.holeCards],
+        pot: context.pot,
         playerChips: activePlayer.chips,
-        opponentCount: handState.players.filter(p => !p.isEliminated && !p.folded && p.id !== activePlayer.id).length,
-        position: playerPos,
-        street: handState.currentStreet,
-        actions: handState.actions,
-        blindLevel: manager.state.config.blindLevels[manager.state.currentLevelIndex]
-      };
-      
-      analysis = evaluateDecision(context, { action, amount });
+        toCall: context.toCall,
+        activePlayers: context.opponentCount + 1,
+        position: playerPos
+      },
+      analysis
+    };
+
+    const history = get().tournamentHistory;
+    if (history) {
+      if (!history.playerDecisions) history.playerDecisions = [];
+      history.playerDecisions.push(decisionRecord);
+      set({ tournamentHistory: history });
     }
 
     const preDecisionSnapshot = JSON.parse(JSON.stringify(engine.state));
@@ -276,7 +302,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       set({ 
         handState: { ...handState }, 
-        currentAnalysis: analysis, 
+        currentAnalysis: mode === 'interactive' ? analysis : null, 
         liveTip: null, 
         isPlayerTurn: false,
         preDecisionHandState: preDecisionSnapshot,
@@ -300,20 +326,38 @@ export const useGameStore = create<GameStore>((set, get) => ({
         }).filter(s => s).join(', ');
         get().addLog(`Hand finished. ${winStrs}`);
 
-        const history = get().tournamentHistory;
-        if (history && snap) {
+        const currentHistory = get().tournamentHistory;
+        if (currentHistory && snap) {
           snap.communityCards = [...handState.communityCards];
           snap.pots = JSON.parse(JSON.stringify(handState.pots));
-          history.hands.push(snap);
-          set({ tournamentHistory: history });
-          saveTournamentHistory(history);
+          snap.winners = JSON.parse(JSON.stringify(handState.winners || []));
+          snap.players = handState.players.map(p => ({
+            id: p.id,
+            name: p.name,
+            chips: p.chips,
+            holeCards: [...p.holeCards],
+            botStyle: p.botStyle
+          }));
+          snap.actions = JSON.parse(JSON.stringify(handState.actions));
+          
+          const completedSnap = snap as HandSnapshot;
+          const existingIdx = currentHistory.hands.findIndex(h => h.handNumber === completedSnap.handNumber);
+          if (existingIdx >= 0) {
+            currentHistory.hands[existingIdx] = completedSnap;
+          } else {
+            currentHistory.hands.push(completedSnap);
+          }
+          currentHistory.hands.sort((a, b) => a.handNumber - b.handNumber);
+          set({ tournamentHistory: currentHistory });
         }
       }
 
-      if (mode === 'interactive') {
-         set({ isPaused: true });
-      } else {
-         get().processBotActions();
+      if (!isHandComplete) {
+        if (mode === 'interactive') {
+          set({ isPaused: true });
+        } else {
+          get().processBotActions();
+        }
       }
     }
   },
@@ -326,13 +370,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
     
     // Remove recorded hand from history if it completed prior to undo
     const history = get().tournamentHistory;
-    if (history && history.hands && history.hands.length > 0) {
-      const lastHand = history.hands[history.hands.length - 1];
-      if (lastHand.handNumber === snapshot.handNumber) {
-        history.hands.pop();
-        set({ tournamentHistory: history });
-        saveTournamentHistory(history);
+    if (history) {
+      if (history.hands && history.hands.length > 0) {
+        const lastHand = history.hands[history.hands.length - 1];
+        if (lastHand.handNumber === snapshot.handNumber) {
+          history.hands.pop();
+        }
       }
+      if (history.playerDecisions && history.playerDecisions.length > 0) {
+        history.playerDecisions.pop();
+      }
+      set({ tournamentHistory: history });
     }
 
     set({
@@ -358,6 +406,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
     try {
       
       while (handState.phase !== 'hand_complete') {
+        if (engine.isAllInRunout()) {
+          const runoutDelay = get().isSkipping ? 40 : get().allInRevealDelay;
+          if (runoutDelay > 0) {
+            await delay(runoutDelay);
+          }
+          const hasMore = engine.dealNextRunoutStreet();
+          set({ handState: { ...engine.state } });
+          handState = engine.state;
+          if (!hasMore) {
+            break;
+          }
+          continue;
+        }
+
         const activePlayer = handState.players[handState.activePlayerIndex];
         
         // Safety guard: If active player is eliminated, folded, all-in, or broke, they cannot act!
@@ -397,26 +459,64 @@ export const useGameStore = create<GameStore>((set, get) => ({
           await delay(currentDelay);
         }
         
+        const validActions = engine.getValidActions(activePlayer.id);
+        if (validActions.length === 0) {
+          if (engine.isRoundComplete()) {
+            engine.advanceToNextStreet();
+          } else {
+            engine.state.activePlayerIndex = engine.getNextActiveIndex(engine.state.activePlayerIndex);
+          }
+          set({ handState: { ...engine.state } });
+          handState = engine.state;
+          continue;
+        }
+
         const profile = BOT_PROFILES[activePlayer.botStyle || 'balanced'];
         const decision = makeBotDecision(activePlayer, handState, profile, activePlayer.botStrength || 3);
         
-        const success = engine.handleAction(activePlayer.id, decision.action, decision.amount);
+        let actionToExecute = decision.action;
+        let amountToExecute = decision.amount;
+
+        // Ensure chosen action is strictly within validActions
+        if (!validActions.includes(actionToExecute)) {
+          if (validActions.includes('check')) {
+            actionToExecute = 'check';
+            amountToExecute = 0;
+          } else if (validActions.includes('call')) {
+            actionToExecute = 'call';
+            const maxBet = Math.max(...engine.state.players.map(p => p.currentBet));
+            amountToExecute = Math.min(activePlayer.chips, maxBet - activePlayer.currentBet);
+          } else if (validActions.includes('fold')) {
+            actionToExecute = 'fold';
+            amountToExecute = 0;
+          } else {
+            actionToExecute = validActions[0];
+            amountToExecute = 0;
+          }
+        }
+
+        const success = engine.handleAction(activePlayer.id, actionToExecute, amountToExecute);
         if (!success) {
-           console.error(`Bot ${activePlayer.id} attempted invalid action ${decision.action}. Forcing fold.`);
-           const foldSuccess = engine.handleAction(activePlayer.id, 'fold', 0);
-           if (!foldSuccess) {
-             if (engine.isRoundComplete()) {
-               engine.advanceToNextStreet();
-             } else {
-               handState.activePlayerIndex = engine.getNextActiveIndex(handState.activePlayerIndex);
-             }
-           }
+          console.warn(`Action ${actionToExecute} failed for ${activePlayer.name}. Falling back.`);
+          const fallback = validActions.includes('check') ? 'check' : (validActions.includes('call') ? 'call' : 'fold');
+          const fallbackSuccess = engine.handleAction(activePlayer.id, fallback, 0);
+          if (fallbackSuccess) {
+            actionToExecute = fallback;
+            amountToExecute = 0;
+          } else {
+            if (engine.isRoundComplete()) {
+              engine.advanceToNextStreet();
+            } else {
+              engine.state.activePlayerIndex = engine.getNextActiveIndex(engine.state.activePlayerIndex);
+            }
+          }
         }
         
-        const logMsg = decision.amount > 0 ? `${activePlayer.name} ${decision.action}s ${decision.amount}` : `${activePlayer.name} ${decision.action}s`;
+        const logMsg = amountToExecute > 0 ? `${activePlayer.name} ${actionToExecute}s ${amountToExecute}` : `${activePlayer.name} ${actionToExecute}s`;
         get().addLog(logMsg);
         
-        set({ handState: { ...handState } });
+        set({ handState: { ...engine.state } });
+        handState = engine.state;
         
         const snap = get().currentHandSnapshot;
         if (snap && snap.actions) {
@@ -450,13 +550,29 @@ export const useGameStore = create<GameStore>((set, get) => ({
        
        const history = get().tournamentHistory;
        const snap = get().currentHandSnapshot as HandSnapshot;
-       if (history && snap) {
-           snap.communityCards = [...handState.communityCards];
-           snap.pots = JSON.parse(JSON.stringify(handState.pots));
-           history.hands.push(snap);
-           set({ tournamentHistory: history });
-           saveTournamentHistory(history);
-       }
+        if (history && snap) {
+            snap.communityCards = [...handState.communityCards];
+            snap.pots = JSON.parse(JSON.stringify(handState.pots));
+            snap.winners = JSON.parse(JSON.stringify(handState.winners || []));
+            snap.players = handState.players.map(p => ({
+              id: p.id,
+              name: p.name,
+              chips: p.chips,
+              holeCards: [...p.holeCards],
+              botStyle: p.botStyle,
+              isEliminated: p.isEliminated
+            }));
+            snap.actions = JSON.parse(JSON.stringify(handState.actions));
+            
+            const existingIdx = history.hands.findIndex(h => h.handNumber === snap.handNumber);
+            if (existingIdx >= 0) {
+              history.hands[existingIdx] = snap;
+            } else {
+              history.hands.push(snap);
+            }
+            history.hands.sort((a, b) => a.handNumber - b.handNumber);
+            set({ tournamentHistory: history });
+        }
     }
   },
 
@@ -472,6 +588,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       handState.activePlayerIndex,
       handState.players.length
     );
+    const validActions = manager.currentGame.getValidActions(activePlayer.id);
+    const canRaise = validActions.includes('raise') || validActions.includes('bet');
+
     const context: AnalysisContext = {
       holeCards: activePlayer.holeCards,
       communityCards: handState.communityCards,
@@ -482,7 +601,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       position: playerPos,
       street: handState.currentStreet,
       actions: handState.actions,
-      blindLevel: manager.state.config.blindLevels[manager.state.currentLevelIndex]
+      blindLevel: manager.state.config.blindLevels[manager.state.currentLevelIndex],
+      validActions,
+      canRaise
     };
     
     // In assisted mode, we just want to know the EV and best play (pass a dummy action)
@@ -504,6 +625,38 @@ export const useGameStore = create<GameStore>((set, get) => ({
   
   skipToHandComplete: () => {
     set({ isSkipping: true });
+  },
+
+  leaveTournament: (shouldSave = false) => {
+    const history = get().tournamentHistory;
+    let savedId: string | null = null;
+    const tournamentState = get().tournamentState;
+    
+    if (history && history.hands && history.hands.length > 0) {
+      if (!tournamentState?.isFinished) {
+        if (shouldSave) {
+          history.isDNF = true;
+          history.finalPlacement = 'DNF';
+          saveTournamentHistory(history);
+          savedId = history.id;
+          get().loadSavedTournaments();
+        } else {
+          // If leaving without saving, ensure any previous storage is cleaned up
+          deleteTournamentHistory(history.id);
+          get().loadSavedTournaments();
+        }
+      } else {
+        if (!history.finalPlacement || history.finalPlacement === 0) {
+          history.finalPlacement = tournamentState?.placements.find(p => p.playerId === 'human')?.position || 1;
+        }
+        saveTournamentHistory(history);
+        savedId = history.id;
+        get().loadSavedTournaments();
+      }
+    }
+    
+    get().reset();
+    return savedId;
   },
 
   addLog: (message: string) => {

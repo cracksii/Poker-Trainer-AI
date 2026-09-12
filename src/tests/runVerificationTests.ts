@@ -133,7 +133,7 @@ const evalAA_UTG = evaluateDecision({
   position: 'UTG',
   street: 'preflop',
   actions: [[], [], [], []],
-  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0 }
+  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0, duration: 10 }
 }, { action: 'raise', amount: 30 });
 
 console.log(`AA in UTG Decision: Optimal=${evalAA_UTG.optimalAction}, Raise EV=$${evalAA_UTG.expectedValue.raise}, Rating=${evalAA_UTG.rating}`);
@@ -152,7 +152,7 @@ const eval72o_UTG = evaluateDecision({
   position: 'UTG',
   street: 'preflop',
   actions: [[], [], [], []],
-  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0 }
+  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0, duration: 10 }
 }, { action: 'fold', amount: 0 });
 
 console.log(`72o in UTG Decision: Optimal=${eval72o_UTG.optimalAction}, Raise EV=$${eval72o_UTG.expectedValue.raise}, Fold EV=$${eval72o_UTG.expectedValue.fold}, Rating=${eval72o_UTG.rating}`);
@@ -171,7 +171,7 @@ const eval72o_BB_FreeCheck = evaluateDecision({
   position: 'BB',
   street: 'preflop',
   actions: [[], [], [], []],
-  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0 }
+  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0, duration: 10 }
 }, { action: 'fold', amount: 0 });
 
 console.log(`72o in BB (Free check) Decision: Optimal=${eval72o_BB_FreeCheck.optimalAction}, Rating on Fold=${eval72o_BB_FreeCheck.rating}`);
@@ -189,7 +189,7 @@ const evalQ4o_MP = evaluateDecision({
   position: 'MP',
   street: 'preflop',
   actions: [[], [], [], []],
-  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0 }
+  blindLevel: { smallBlind: 5, bigBlind: 10, ante: 0, duration: 10 }
 }, { action: 'raise', amount: 30 });
 
 console.log(`Q4o in MP Decision: Optimal=${evalQ4o_MP.optimalAction}, Raise EV=$${evalQ4o_MP.expectedValue.raise}, Rating on Raise=${evalQ4o_MP.rating}`);
@@ -214,7 +214,7 @@ console.log(`TEST RESULTS: ${passedTests} PASSED, ${failedTests} FAILED`);
 console.log('====================================================');
 
 if (failedTests > 0) {
-  process.exit(1);
+  (globalThis as any).process?.exit?.(1);
 }
 
 // ---------------------------------------------------------
@@ -296,5 +296,47 @@ const evalKK_BB_200 = evaluateDecision({
 console.log(`KK in BB (action=bet $200): Rating=${evalKK_BB_200.rating} (${evalKK_BB_200.ratingScore}/100)`);
 assert(evalKK_BB_200.rating === 'optimal' || evalKK_BB_200.rating === 'good', 'Betting $200 is within tolerance');
 assert(evalKK_BB_200.ratingScore >= 80, 'Betting $200 score >= 80');
+
+// Case G: Player calls an all-in bet with a monster hand when no raise is possible
+const evalAA_FacingAllIn = evaluateDecision({
+  holeCards: [{ suit: 'spades', rank: 'A' }, { suit: 'hearts', rank: 'A' }],
+  communityCards: [],
+  pot: 700,
+  toCall: 400,
+  playerChips: 1500,
+  opponentCount: 1,
+  position: 'BB',
+  street: 'preflop',
+  actions: [[], [], [], []],
+  blindLevel: { smallBlind: 50, bigBlind: 100, ante: 0, duration: 10 },
+  canRaise: false,
+  validActions: ['fold', 'call']
+}, { action: 'call', amount: 400 });
+
+console.log(`AA facing All-In (canRaise=false, action=call $400): Optimal=${evalAA_FacingAllIn.optimalAction}, Rating=${evalAA_FacingAllIn.rating}`);
+assert(evalAA_FacingAllIn.optimalAction === 'call', 'When opponent is all-in, optimal action is CALL, NOT RAISE');
+assert(evalAA_FacingAllIn.rating === 'optimal', 'Calling all-in with AA is rated OPTIMAL');
+assert(evalAA_FacingAllIn.ratingScore === 100, 'Calling all-in with AA gets 100/100 score');
+
+// Case H: Player opens K7s from SB in Blind vs Blind unopened
+const evalK7s_SB_BvB = evaluateDecision({
+  holeCards: [{ suit: 'spades', rank: 'K' }, { suit: 'spades', rank: '7' }],
+  communityCards: [],
+  pot: 150,
+  toCall: 50,
+  playerChips: 1000,
+  opponentCount: 1,
+  position: 'SB',
+  street: 'preflop',
+  actions: [[], [], [], []],
+  blindLevel: { smallBlind: 50, bigBlind: 100, ante: 0, duration: 10 },
+  canRaise: true,
+  validActions: ['fold', 'call', 'raise']
+}, { action: 'raise', amount: 300 });
+
+console.log(`K7s in SB vs BB unopened: Optimal=${evalK7s_SB_BvB.optimalAction}, Rating=${evalK7s_SB_BvB.rating}`);
+assert(evalK7s_SB_BvB.optimalAction === 'raise', 'K7s in SB vs BB recommends RAISE');
+assert(evalK7s_SB_BvB.rating === 'optimal', 'Raising K7s in SB vs BB is rated OPTIMAL');
+
 
 

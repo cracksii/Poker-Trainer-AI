@@ -30,11 +30,11 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({ player, isDealer, isActi
   };
 
   let seatStatusClass = '';
-  if (player.isEliminated) seatStatusClass = 'eliminated opacity-50 grayscale';
+  if (player.isEliminated) seatStatusClass = 'eliminated pointer-events-none !opacity-100';
   else if (player.folded) seatStatusClass = 'folded opacity-60';
   else if (wonAmount) seatStatusClass = 'z-30 scale-105';
   else if (isActive) seatStatusClass = 'active';
-  else if (player.allIn) seatStatusClass = 'ring-2 ring-red-500 animate-pulse';
+  else if (player.allIn && !player.isEliminated) seatStatusClass = 'ring-2 ring-red-500 animate-pulse';
 
   return (
     <div 
@@ -100,7 +100,15 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({ player, isDealer, isActi
           <span className="text-yellow-400 font-mono font-bold">{formatChips(player.chips)}</span>
         </div>
 
-        {player.allIn && !wonAmount && (
+        {player.isEliminated && (
+          <div className="absolute inset-0 bg-black/30 rounded-md flex items-center justify-center pointer-events-none">
+            <span className="text-white font-black tracking-widest uppercase text-xs rotate-[-6deg] bg-red-600 px-2.5 py-0.5 rounded border border-red-400 shadow-xl">
+              Out
+            </span>
+          </div>
+        )}
+
+        {player.allIn && !player.isEliminated && !wonAmount && (
           <div className="absolute inset-0 bg-red-900/40 rounded-md flex items-center justify-center backdrop-blur-[1px]">
             <span className="text-white font-bold tracking-widest uppercase text-xs rotate-[-10deg]">All-In</span>
           </div>

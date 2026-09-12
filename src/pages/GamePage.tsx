@@ -31,14 +31,13 @@ export const GamePage: React.FC = () => {
     getDefaultBetOffsetScales(handState.players.length).map(s => ({ ...s }))
   );
 
-  // Calculate values for ActionPanel
-  const activePlayer = handState.players[handState.activePlayerIndex];
+  // Calculate values for ActionPanel strictly for Hero (so it never jumps with bot turns)
+  const hero = handState.players.find(p => p.type === 'human') || handState.players[0];
   const maxBet = Math.max(...handState.players.map(p => p.currentBet));
-  const toCall = Math.max(0, maxBet - (activePlayer?.currentBet || 0));
+  const toCall = Math.max(0, maxBet - (hero?.currentBet || 0));
   const minRaise = toCall > 0 ? toCall + handState.minRaise : handState.minRaise;
-  
-  // A simplistic max raise = all chips
-  const maxRaise = activePlayer ? activePlayer.chips : 0;
+  const maxRaise = hero ? hero.chips : 0;
+  const heroStack = hero ? hero.chips : 0;
   
   const totalPot = handState.pots.reduce((sum, p) => sum + p.amount, 0);
 
@@ -48,6 +47,7 @@ export const GamePage: React.FC = () => {
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showExitModal, setShowExitModal] = useState(false);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -120,7 +120,7 @@ export const GamePage: React.FC = () => {
         'from-transparent to-transparent'
       }`} />
 
-      {/* Top Right Controls (Settings & Fullscreen) */}
+      {/* Top Right Controls (Settings, Fullscreen & Leave) */}
       <div className="fixed top-3 right-4 z-40 flex items-center gap-2">
         {/* Settings Button */}
         <button
@@ -153,6 +153,16 @@ export const GamePage: React.FC = () => {
               <span className="hidden sm:inline">Vollbild</span>
             </>
           )}
+        </button>
+
+        {/* Leave Tournament Button */}
+        <button
+          onClick={() => setShowExitModal(true)}
+          title="Turnier verlassen"
+          className="bg-rose-950/70 hover:bg-rose-900 text-rose-300 hover:text-white border border-rose-800/60 rounded-lg px-2.5 py-1.5 transition-all shadow-lg flex items-center gap-1.5 text-xs font-semibold backdrop-blur-md cursor-pointer group"
+        >
+          <span className="text-sm leading-none">🚪</span>
+          <span className="hidden sm:inline">Verlassen</span>
         </button>
       </div>
 
@@ -275,6 +285,53 @@ export const GamePage: React.FC = () => {
                 </div>
               </div>
 
+              {/* All-In Reveal Delay */}
+              <div className="!p-1">
+                <div className="flex justify-between items-center mb-1.5">
+                  <label className="text-sm font-semibold text-gray-200">
+                    All-In Kartenaufdeckung (Delay)
+                  </label>
+                  <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-2 py-0.5 rounded">
+                    {(store.allInRevealDelay / 1000).toFixed(2)}s ({store.allInRevealDelay}ms)
+                  </span>
+                </div>
+                <input 
+                  type="range"
+                  min="100"
+                  max="2000"
+                  step="50"
+                  value={store.allInRevealDelay}
+                  onChange={(e) => store.setAllInRevealDelay(parseInt(e.target.value, 10))}
+                  className="!m-2 w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-emerald-500"
+                />
+                <div className="flex justify-between gap-2 mt-2">
+                  <button 
+                    onClick={() => store.setAllInRevealDelay(200)}
+                    className={`flex-1 py-1 text-xs font-semibold rounded border transition-colors ${
+                      store.allInRevealDelay === 200 ? 'bg-emerald-900 border-emerald-500 text-white' : 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
+                    }`}
+                  >
+                    0.2s Schnell
+                  </button>
+                  <button 
+                    onClick={() => store.setAllInRevealDelay(500)}
+                    className={`!p-1 flex-1 py-1 text-xs font-semibold rounded border transition-colors ${
+                      store.allInRevealDelay === 500 ? 'bg-emerald-900 border-emerald-500 text-white' : 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
+                    }`}
+                  >
+                    0.5s Empfohlen
+                  </button>
+                  <button 
+                    onClick={() => store.setAllInRevealDelay(1000)}
+                    className={`flex-1 py-1 text-xs font-semibold rounded border transition-colors ${
+                      store.allInRevealDelay === 1000 ? 'bg-emerald-900 border-emerald-500 text-white' : 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
+                    }`}
+                  >
+                    1.0s Dramatisch
+                  </button>
+                </div>
+              </div>
+
               {/* Vollbild Toggle in Settings */}
               <div className="pt-3 border-t border-gray-800 flex items-center justify-between">
                 <div>
@@ -289,6 +346,23 @@ export const GamePage: React.FC = () => {
                 </button>
               </div>
 
+              {/* Leave Tournament in Settings */}
+              <div className="pt-3 border-t border-gray-800 flex items-center justify-between">
+                <div>
+                  <span className="text-sm font-semibold text-rose-400 block">Turnier beenden</span>
+                  <span className="text-xs text-gray-500">Hände werden gespeichert</span>
+                </div>
+                <button
+                  onClick={() => {
+                    setShowSettings(false);
+                    setShowExitModal(true);
+                  }}
+                  className="!p-1 px-3 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg text-xs font-semibold border border-rose-800 flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  🚪 Verlassen
+                </button>
+              </div>
+
               {/* Shortcuts Legend */}
               <div className="bg-black/40 rounded-xl p-3 border border-gray-800/80 text-xs space-y-1.5">
                 <span className="font-bold text-gray-400 block text-[11px] uppercase tracking-wider">Tastenbelegung:</span>
@@ -300,6 +374,75 @@ export const GamePage: React.FC = () => {
                   <div className="col-span-2"><kbd className="!p-0.5 bg-gray-800 border border-gray-700 px-1 rounded text-white">Space</kbd> = Nächste Hand / Skip (40ms)</div>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exit Confirmation Modal */}
+      {showExitModal && (
+        <div 
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
+          onClick={() => setShowExitModal(false)}
+        >
+          <div 
+            className="bg-gray-900 border border-gray-700 rounded-3xl shadow-2xl max-w-lg w-full !p-6 text-white relative animate-in fade-in zoom-in-95 duration-150 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 pb-3 border-b border-gray-800">
+              <div className="w-10 h-10 rounded-xl bg-rose-950/80 border border-rose-800/80 flex items-center justify-center text-xl">
+                🚪
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-white">Turnier verlassen?</h3>
+                <p className="text-xs text-gray-400">
+                  {store.tournamentHistory?.hands && store.tournamentHistory.hands.length > 0
+                    ? `${store.tournamentHistory.hands.length} gespielte Hände in dieser Session.`
+                    : 'Das aktuelle Spiel wird beendet.'}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-sm text-gray-300 leading-relaxed">
+              Möchtest du das laufende Spiel wirklich verlassen? Nicht beendete Runden werden nur gespeichert, wenn du auf <strong>Speichern & Direkt zum Review</strong> klickst. Beim Verlassen ohne Speichern wird die Runde verworfen.
+            </p>
+
+            <div className="space-y-2.5 pt-2">
+              {store.tournamentHistory?.hands && store.tournamentHistory.hands.length > 0 && (
+                <button
+                  onClick={() => {
+                    const savedId = store.leaveTournament(true);
+                    setShowExitModal(false);
+                    if (savedId) {
+                      navigate(`/review/${savedId}`);
+                    } else {
+                      navigate('/review');
+                    }
+                  }}
+                  className="w-full !py-3 !px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-950/50"
+                >
+                  <span>📊 Speichern & Direkt zum Review</span>
+                  <span>→</span>
+                </button>
+              )}
+
+              <button
+                onClick={() => {
+                  store.leaveTournament(false);
+                  setShowExitModal(false);
+                  navigate('/');
+                }}
+                className="w-full !py-3 !px-4 bg-gray-800 hover:bg-gray-700 text-gray-200 hover:text-white font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer border border-gray-700"
+              >
+                <span>🏠 Ohne Speichern zum Hauptmenü</span>
+              </button>
+
+              <button
+                onClick={() => setShowExitModal(false)}
+                className="w-full !py-2.5 !px-4 bg-transparent hover:bg-gray-800/50 text-gray-400 hover:text-gray-200 font-semibold text-xs rounded-xl transition-all cursor-pointer"
+              >
+                Abbrechen & Weiterspielen
+              </button>
             </div>
           </div>
         </div>
@@ -328,7 +471,17 @@ export const GamePage: React.FC = () => {
           pots={handState.pots}
           dealerIndex={handState.dealerIndex}
           activePlayerIndex={handState.activePlayerIndex}
-          showAllCards={handState.phase === 'showdown' || handState.phase === 'hand_complete'}
+          showAllCards={
+            handState.phase === 'showdown' || 
+            handState.phase === 'hand_complete' ||
+            (
+              // Face-up runout: only after all-in bets have been fully called/settled (currentBet === 0)
+              handState.players.filter(p => !p.isEliminated && !p.folded).length >= 2 &&
+              handState.players.filter(p => !p.isEliminated && !p.folded && !p.allIn && p.chips > 0).length <= 1 &&
+              handState.players.some(p => p.allIn) &&
+              Math.max(...handState.players.map(p => p.currentBet)) === 0
+            )
+          }
           betOffsetScales={store.debugBets ? betOffsetScales : undefined}
         />
       </div>
@@ -470,6 +623,7 @@ export const GamePage: React.FC = () => {
           maxRaise={maxRaise}
           potSize={totalPot}
           smallBlind={handState.smallBlind || tournamentState.config.blindLevels[tournamentState.currentLevelIndex]?.smallBlind || 25}
+          playerStack={heroStack}
           onAction={store.handlePlayerAction}
           onRequestTip={store.requestLiveTip}
           showTipButton={gameMode === 'assisted'}

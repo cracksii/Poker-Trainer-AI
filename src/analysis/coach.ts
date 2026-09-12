@@ -17,12 +17,12 @@ export function generateCoachTheory(context: AnalysisContext, analysisResult: De
   // Postflop Theory
   const handRank = analysisResult.handStructure?.madeHandRank || HandRank.HIGH_CARD;
   const commCards = context.communityCards;
-  const isWetBoard = (analysisResult.handStructure?.outCategories?.find(c => c.name.includes('Flush') || c.name.includes('Straight'))?.outsCount || 0) >= 4;
+  const isWetBoard = (analysisResult.handStructure?.outCategories?.find((c: any) => c.name.includes('Flush') || c.name.includes('Straight'))?.outsCount || 0) >= 4;
   const isDraw = analysisResult.handStructure?.hasDraw && (analysisResult.handStructure.totalOuts >= 8);
   
   // Specific Hand Context
-  const boardStr = commCards.map(c => c.rank).join('-');
-  const holeStr = context.playerHand.map(c => c.rank).join('');
+  const boardStr = commCards.map((c: any) => c.rank).join('-');
+  const holeStr = (context.holeCards || []).map((c: any) => c.rank).join('');
   const handTitle = analysisResult.handStructure?.madeHandTitle || 'High Card';
 
   // Detect paired board (e.g. A-A-5)

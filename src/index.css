@@ -92,7 +92,7 @@ body {
 }
 
 .player-seat.eliminated {
-  @apply opacity-20 grayscale;
+  @apply opacity-100;
 }
 
 /* Chip styling */

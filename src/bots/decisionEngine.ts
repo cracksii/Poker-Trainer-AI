@@ -28,10 +28,11 @@ export function makeBotDecision(
   }
   
   const getSafeBetAmount = (desired: number) => {
-    let safe = Math.min(Math.max(desired, minRaise), chipStack);
+    const minNeeded = amountToCall > 0 ? (amountToCall + minRaise) : minRaise;
+    let safe = Math.min(Math.max(desired, minNeeded), chipStack);
     if (handState.smallBlind > 0 && safe < chipStack) {
       safe = Math.round(safe / handState.smallBlind) * handState.smallBlind;
-      safe = Math.max(safe, minRaise); // ensure it's still at least minRaise
+      safe = Math.max(safe, minNeeded); // ensure it's still at least minNeeded
     }
     return Math.floor(safe);
   };
