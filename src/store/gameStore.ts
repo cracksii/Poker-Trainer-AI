@@ -404,8 +404,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     let handState = engine.state;
     
     try {
+      let loopCount = 0;
+      const MAX_LOOPS = 60;
       
-      while (handState.phase !== 'hand_complete') {
+      while (handState.phase !== 'hand_complete' && loopCount < MAX_LOOPS) {
+        loopCount++;
         if (engine.isAllInRunout()) {
           const runoutDelay = get().isSkipping ? 40 : get().allInRevealDelay;
           if (runoutDelay > 0) {
@@ -524,9 +527,24 @@ export const useGameStore = create<GameStore>((set, get) => ({
            set({ currentHandSnapshot: snap });
         }
       }
+
+      // Safety check: if hand is in showdown or community cards are complete, determine winners
+      if (handState.phase === 'showdown' || (handState.phase !== 'hand_complete' && (engine.state.communityCards.length >= 5 || loopCount >= MAX_LOOPS))) {
+        engine.determineWinners();
+        set({ handState: { ...engine.state } });
+        handState = engine.state;
+      }
     } catch (err) {
       console.error("Error in processBotActions:", err);
       get().addLog(`Error processing bots: ${err}`);
+      // Safety recovery: force winner determination to prevent freeze
+      try {
+        engine.determineWinners();
+        set({ handState: { ...engine.state } });
+        handState = engine.state;
+      } catch (recoveryErr) {
+        console.error("Recovery failed:", recoveryErr);
+      }
     } finally {
       set({ isProcessingBots: false });
     }

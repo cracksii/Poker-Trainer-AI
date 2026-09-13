@@ -250,7 +250,10 @@ export class GameEngine {
             if (player.chips >= this.state.minRaise) actions.push('bet');
         } else {
             if (player.chips >= toCall) actions.push('call');
-            if (player.chips >= toCall + this.state.minRaise) actions.push('raise');
+            // If the player has more chips than toCall, they can always raise (either standard raise or all-in raise)
+            if (player.chips > toCall) {
+                actions.push('raise');
+            }
         }
         
         return actions;
@@ -286,8 +289,9 @@ export class GameEngine {
         
         // Reset bets
         this.state.players.forEach(p => p.currentBet = 0);
-        this.state.minRaise = this.state.lastRaiseAmount; // resets to BB (handled by external config typically, but simple for now)
-        this.state.lastRaiseAmount = 0; // reset for the new street
+        // On every new street, the minimum bet/raise resets to the big blind
+        this.state.minRaise = this.state.bigBlind;
+        this.state.lastRaiseAmount = this.state.bigBlind;
         
         const active = this.state.players.filter(p => !p.isEliminated && !p.folded);
         if (active.length <= 1) {
@@ -433,14 +437,33 @@ export class GameEngine {
     determineWinners() {
         this.calculatePots(); // final pot calculation
         
+        // Ensure community cards has 5 cards if there are active players at showdown
+        const activeNonFolded = this.state.players.filter(p => !p.folded && !p.isEliminated);
+        if (activeNonFolded.length > 1 && this.state.communityCards.length < 5) {
+            while (this.state.communityCards.length < 5 && this.state.deck && this.state.deck.length > 0) {
+                const [cards, remaining] = dealCards(this.state.deck, 1);
+                this.state.communityCards.push(...cards);
+                this.state.deck = remaining;
+            }
+        }
+
         const handWinners: { playerId: string; amount: number; handEval?: any }[] = [];
         
         for (const pot of this.state.pots) {
             if (pot.amount === 0) continue;
             
-            const eligiblePlayers = this.state.players.filter(p => 
+            let eligiblePlayers = this.state.players.filter(p => 
                 pot.eligiblePlayerIds.includes(p.id) && !p.folded
             );
+            
+            // Safety fallback: If eligiblePlayers is empty, fallback to non-folded or non-eliminated players
+            if (eligiblePlayers.length === 0) {
+                eligiblePlayers = this.state.players.filter(p => !p.folded && !p.isEliminated);
+            }
+            if (eligiblePlayers.length === 0) {
+                eligiblePlayers = this.state.players.filter(p => !p.isEliminated);
+            }
+            if (eligiblePlayers.length === 0) continue;
             
             if (eligiblePlayers.length === 1) {
                 // Everyone else folded
@@ -449,18 +472,28 @@ export class GameEngine {
                 continue;
             }
             
-            const evaluations = eligiblePlayers.map(p => ({
-                player: p,
-                eval: evaluateHand([...p.holeCards, ...this.state.communityCards])
-            }));
+            const evaluations = eligiblePlayers.map(p => {
+                const allCards = [...p.holeCards, ...this.state.communityCards];
+                return {
+                    player: p,
+                    eval: allCards.length >= 5 ? evaluateHand(allCards) : null
+                };
+            }).filter(e => e.eval !== null) as { player: Player; eval: any }[];
             
             evaluations.sort((a, b) => compareHands(b.eval, a.eval));
             
+            if (evaluations.length === 0) {
+                eligiblePlayers[0].chips += pot.amount;
+                handWinners.push({ playerId: eligiblePlayers[0].id, amount: pot.amount });
+                continue;
+            }
+
             const winningEval = evaluations[0].eval;
             const winners = evaluations.filter(e => compareHands(e.eval, winningEval) === 0);
             
-            const splitAmount = Math.floor(pot.amount / winners.length);
-            let remainder = pot.amount % winners.length;
+            const winnersCount = Math.max(1, winners.length);
+            const splitAmount = Math.floor(pot.amount / winnersCount);
+            let remainder = pot.amount % winnersCount;
             
             winners.forEach((w, idx) => {
                 const wonAmount = splitAmount + (idx < remainder ? 1 : 0);

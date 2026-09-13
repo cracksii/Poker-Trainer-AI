@@ -6,6 +6,7 @@ import { CardDisplay } from '../components/CardDisplay';
 import { PokerTable } from '../components/PokerTable';
 import { exportTournamentToJson, exportHandToJson, deduplicateTournament, loadTournamentHistories } from '../store/handHistory';
 import { calculatePlayerPosition } from '../analysis/preflopMatrix';
+import { AICoachModal } from '../components/AICoachModal';
 
 interface ReplayFrame {
   street: 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
@@ -31,6 +32,7 @@ export const ReviewHandPage: React.FC = () => {
   const [filter, setFilter] = useState<'all' | 'decisions'>('all');
   const [selectedHandNumber, setSelectedHandNumber] = useState<number | null>(null);
   const [showAllHoleCards, setShowAllHoleCards] = useState<boolean>(true);
+  const [isAICoachOpen, setIsAICoachOpen] = useState<boolean>(false);
 
   // Replay State
   const [currentFrameIndex, setCurrentFrameIndex] = useState<number>(0);
@@ -1285,6 +1287,15 @@ export const ReviewHandPage: React.FC = () => {
                     >
                       📥 Hand JSON
                     </button>
+
+                    <button
+                      onClick={() => setIsAICoachOpen(true)}
+                      className="!px-3.5 !py-1.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-purple-950/40 hover:scale-105 active:scale-95 cursor-pointer border border-purple-400/30"
+                      title="Diese Hand mit Gemini AI analysieren und spezifische Fragen stellen"
+                    >
+                      <span>✨</span>
+                      <span>AI Coach</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1552,14 +1563,30 @@ export const ReviewHandPage: React.FC = () => {
                         </div>
                       )}
                     </div>
+
+                    {/* Ask Gemini AI Coach */}
+                    <button
+                      onClick={() => setIsAICoachOpen(true)}
+                      className="w-full !py-3 !px-4 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-purple-950/40 flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer border border-purple-400/30"
+                    >
+                      <span className="text-base">✨</span>
+                      <span>Mit Gemini AI analysieren & Fragen stellen</span>
+                    </button>
                   </div>
                 ) : (
                   <div className="bg-gray-900/60 border border-gray-800/80 rounded-2xl !p-6 text-center text-gray-400 flex flex-col items-center justify-center my-8">
                     <span className="text-3xl mb-2">ℹ️</span>
                     <h4 className="text-sm font-bold text-gray-200 mb-1">Keine eigene Aktion</h4>
-                    <p className="text-xs text-gray-400 leading-relaxed">
+                    <p className="text-xs text-gray-400 leading-relaxed mb-3">
                       In dieser Hand gab es keine eigene Entscheidung für dich (z.B. vor dir gefoldet oder kein Einsatz nötig).
                     </p>
+                    <button
+                      onClick={() => setIsAICoachOpen(true)}
+                      className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer hover:scale-105 transition-all flex items-center gap-1.5"
+                    >
+                      <span>✨</span>
+                      <span>Handverlauf mit AI analysieren</span>
+                    </button>
                   </div>
                 )}
               </>
@@ -2589,6 +2616,17 @@ export const ReviewHandPage: React.FC = () => {
             </div>
           )}
         </div>
+      )}
+
+      {/* AI Coach Chat Modal */}
+      {currentHand && (
+        <AICoachModal
+          hand={currentHand}
+          tournament={tournament}
+          activeDecision={activeStreetDecision}
+          isOpen={isAICoachOpen}
+          onClose={() => setIsAICoachOpen(false)}
+        />
       )}
 
     </div>

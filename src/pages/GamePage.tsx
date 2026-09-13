@@ -31,13 +31,37 @@ export const GamePage: React.FC = () => {
     getDefaultBetOffsetScales(handState.players.length).map(s => ({ ...s }))
   );
 
-  // Calculate values for ActionPanel strictly for Hero (so it never jumps with bot turns)
-  const hero = handState.players.find(p => p.type === 'human') || handState.players[0];
-  const maxBet = Math.max(...handState.players.map(p => p.currentBet));
-  const toCall = Math.max(0, maxBet - (hero?.currentBet || 0));
-  const minRaise = toCall > 0 ? toCall + handState.minRaise : handState.minRaise;
-  const maxRaise = hero ? hero.chips : 0;
+  // Identify Hero strictly and compute Hero-only parameters (so the panel never switches to bot view)
+  const hero = handState.players.find(p => p.id === 'human' || p.type === 'human') || handState.players[0];
+  const activePlayer = handState.players[handState.activePlayerIndex];
+  
   const heroStack = hero ? hero.chips : 0;
+  const heroCurrentBet = hero ? hero.currentBet : 0;
+  const isHeroFolded = Boolean(hero?.folded);
+  const isHeroAllIn = Boolean(hero?.allIn || (hero && hero.chips === 0 && !hero.folded));
+  const isHeroEliminated = Boolean(hero?.isEliminated);
+  const isPlayerTurn = Boolean(store.isPlayerTurn && !isHeroFolded && !isHeroAllIn && !isHeroEliminated);
+
+  const maxBet = Math.max(0, ...handState.players.map(p => p.currentBet));
+  const rawToCall = Math.max(0, maxBet - heroCurrentBet);
+  // Hero can never call more chips than they actually possess in their stack
+  const effectiveToCall = Math.min(heroStack, rawToCall);
+  
+  // Hero's total maximum bet is their current bet plus remaining chips
+  const maxTotalBet = heroCurrentBet + heroStack;
+  const canCheck = rawToCall === 0;
+  
+  // Legal min raise calculation
+  const minRaiseDelta = handState.minRaise || handState.bigBlind || 50;
+  const legalMinTotalBet = canCheck
+    ? Math.min(maxTotalBet, minRaiseDelta)
+    : maxBet + minRaiseDelta;
+    
+  // If Hero doesn't have enough chips to reach legalMinTotalBet, but has more than toCall,
+  // Hero's only legal raise is an all-in shove (maxTotalBet).
+  const effectiveMinRaise = legalMinTotalBet > maxTotalBet ? maxTotalBet : legalMinTotalBet;
+  const minRaise = effectiveMinRaise;
+  const maxRaise = maxTotalBet;
   
   const totalPot = handState.pots.reduce((sum, p) => sum + p.amount, 0);
 
@@ -617,14 +641,20 @@ export const GamePage: React.FC = () => {
       {/* Bottom Action Panel */}
       {handState.phase !== 'hand_complete' && !isTournamentOver && (
         <ActionPanel 
-          isPlayerTurn={store.isPlayerTurn}
-          toCall={toCall}
+          isPlayerTurn={isPlayerTurn}
+          toCall={effectiveToCall}
+          rawToCall={rawToCall}
           minRaise={minRaise}
           maxRaise={maxRaise}
           potSize={totalPot}
           smallBlind={handState.smallBlind || tournamentState.config.blindLevels[tournamentState.currentLevelIndex]?.smallBlind || 25}
           playerStack={heroStack}
+          activePlayerName={activePlayer?.name}
+          isHeroFolded={isHeroFolded}
+          isHeroAllIn={isHeroAllIn}
+          isHeroEliminated={isHeroEliminated}
           onAction={store.handlePlayerAction}
+          onSkip={() => store.skipToHandComplete()}
           onRequestTip={store.requestLiveTip}
           showTipButton={gameMode === 'assisted'}
         />
