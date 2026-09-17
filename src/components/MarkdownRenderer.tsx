@@ -75,7 +75,7 @@ function formatInlineText(text: string): React.ReactNode[] {
     const key = `${match.index}_${token}`;
 
     if (token.startsWith('**') && token.endsWith('**')) {
-      const inner = token.slice(2, -2);
+      const inner = token.slice(2, -2).replace(/^\*+|\*+$/g, '');
       parts.push(
         <strong key={key} className="font-bold text-white">
           {formatInlineText(inner)}
@@ -290,8 +290,15 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
       continue;
     }
 
-    // 6. Street subheaders (e.g. "Preflop: 3-Bet & Call...", "Flop (6♦ 7♣ 2♠): All-In", "Turn & River:")
-    if (/^(Preflop|Flop|Turn|River|Showdown)(\s*\(.*?\))?:\s*(.*)$/i.test(trimmed)) {
+    // 6. Street subheaders (e.g. "Preflop: 3-Bet & Call...", "**Preflop (Deine Entscheidung:FOLD):**", "Flop (6♦ 7♣ 2♠): All-In", "Turn & River:")
+    let streetMatchTarget = trimmed;
+    if (/^\*\*(Preflop|Flop|Turn|River|Showdown)[\s\S]*?\*\*:?$/i.test(trimmed)) {
+      streetMatchTarget = trimmed.replace(/^\*\*|\*\*:?$/g, '').trim();
+      if (!streetMatchTarget.includes(':')) streetMatchTarget += ':';
+    }
+
+    if (/^(Preflop|Flop|Turn|River|Showdown)(\s*\(.*?\))?:\s*(.*)$/i.test(streetMatchTarget)) {
+      const displayTitle = streetMatchTarget.replace(/:$/, '');
       elements.push(
         <h4 
           key={`street_${i}`}
@@ -299,7 +306,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
           className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5"
         >
           <span className="text-amber-400">🃏</span>
-          <span>{formatInlineText(trimmed)}</span>
+          <span>{formatInlineText(displayTitle)}</span>
         </h4>
       );
       i++;
@@ -376,8 +383,29 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
       elements.push(
         <ul key={`ul_${i}`} style={{ margin: '4px 0 8px 0', paddingLeft: '8px' }} className="space-y-1 text-xs">
           {listItems.map((item, lIdx) => {
-            // If the item starts with a label followed by a colon (e.g. "Die Aktion:", "Bewertung:")
-            const colonMatch = item.match(/^([^:]+:)\s*(.*)$/);
+            // Check for bold label prefix like:
+            // **Preflop (Deine Entscheidung:FOLD):** or **Die Aktion:**
+            const boldPrefixMatch = item.match(/^\*\*([^*]+)\*\*:\s*(.*)$/) || 
+                                    item.match(/^\*\*([^*]+:)\*\*\s*(.*)$/) ||
+                                    item.match(/^\*\*([^*]+)\*\*\s*$/);
+
+            if (boldPrefixMatch) {
+              const label = boldPrefixMatch[1].replace(/:$/, '').trim();
+              const rest = (boldPrefixMatch[2] || '').trim();
+              return (
+                <li key={lIdx} style={{ padding: '3px 0' }} className="flex items-start gap-2 text-gray-300 leading-relaxed">
+                  <span className="text-purple-400 font-bold shrink-0 mt-0.5">•</span>
+                  <span className="flex-1">
+                    <strong className="font-bold text-white mr-1.5">{formatInlineText(label)}{rest ? ':' : ''}</strong>
+                    {rest ? formatInlineText(rest) : null}
+                  </span>
+                </li>
+              );
+            }
+
+            // Normal colon match (e.g. "Die Aktion: ...", "Preflop: ...")
+            // Avoid splitting on colon if inside asterisks
+            const colonMatch = item.match(/^([^:*]+:)\s*(.*)$/);
             return (
               <li key={lIdx} style={{ padding: '3px 0' }} className="flex items-start gap-2 text-gray-300 leading-relaxed">
                 <span className="text-purple-400 font-bold shrink-0 mt-0.5">•</span>

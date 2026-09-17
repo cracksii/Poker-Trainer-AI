@@ -81,6 +81,17 @@ let manager: TournamentManager | null = null;
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+const getInitialDelay = (key: string, defaultVal: number): number => {
+  try {
+    const v = localStorage.getItem(key);
+    if (v) {
+      const parsed = parseInt(v, 10);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+  } catch (e) {}
+  return defaultVal;
+};
+
 export const useGameStore = create<GameStore>((set, get) => ({
   gameMode: null,
   handState: null,
@@ -97,16 +108,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
   isProcessingBots: false,
   isSkipping: false,
   debugBets: false,
-  animationDelay: 1250,
-  foldedAnimationDelay: 1000,
-  allInRevealDelay: 500,
+  animationDelay: getInitialDelay('poker_animation_delay', 1250),
+  foldedAnimationDelay: getInitialDelay('poker_folded_delay', 1000),
+  allInRevealDelay: getInitialDelay('poker_allin_delay', 500),
   
   currentHandSnapshot: {},
   tournamentHistory: null,
   savedTournaments: [],
   preDecisionHandState: null,
 
-  setAllInRevealDelay: (ms) => set({ allInRevealDelay: ms }),
+  setAllInRevealDelay: (ms) => {
+    try { localStorage.setItem('poker_allin_delay', ms.toString()); } catch (e) {}
+    set({ allInRevealDelay: ms });
+  },
 
   startTournament: (config, mode) => {
     manager = new TournamentManager(config);
@@ -550,47 +564,70 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     
     if (handState && handState.phase === 'hand_complete') {
-       const showdownResults = handState.winners || [];
-       
-       set({ 
-          handState: { ...handState }, 
-          isHandInProgress: false,
-          isPlayerTurn: false,
-          isSkipping: false,
-          showdownResults: showdownResults as any
-       });
-       
-       const winStrs = showdownResults.map(w => {
-         const p = handState.players.find(pl => pl.id === w.playerId);
-         return p ? `${p.name} won $${w.amount}` : '';
-       }).filter(s => s).join(', ');
-       get().addLog(`Hand finished. ${winStrs}`);
-       
-       const history = get().tournamentHistory;
-       const snap = get().currentHandSnapshot as HandSnapshot;
-        if (history && snap) {
-            snap.communityCards = [...handState.communityCards];
-            snap.pots = JSON.parse(JSON.stringify(handState.pots));
-            snap.winners = JSON.parse(JSON.stringify(handState.winners || []));
-            snap.players = handState.players.map(p => ({
-              id: p.id,
-              name: p.name,
-              chips: p.chips,
-              holeCards: [...p.holeCards],
-              botStyle: p.botStyle,
-              isEliminated: p.isEliminated
-            }));
-            snap.actions = JSON.parse(JSON.stringify(handState.actions));
-            
-            const existingIdx = history.hands.findIndex(h => h.handNumber === snap.handNumber);
-            if (existingIdx >= 0) {
-              history.hands[existingIdx] = snap;
-            } else {
-              history.hands.push(snap);
-            }
-            history.hands.sort((a, b) => a.handNumber - b.handNumber);
-            set({ tournamentHistory: history });
-        }
+      if (manager) {
+        manager.eliminatePlayers();
+      }
+      const tournamentState = manager?.state || get().tournamentState;
+      const showdownResults = handState.winners || [];
+      
+      const hero = handState.players.find(p => p.id === 'human');
+      const heroPlacement = tournamentState?.placements.find(p => p.playerId === 'human');
+      const isHeroBusted = hero ? (hero.chips <= 0 || hero.isEliminated) : false;
+      
+      set({ 
+         handState: { ...handState }, 
+         tournamentState: tournamentState ? { ...tournamentState } : null,
+         isHandInProgress: false,
+         isPlayerTurn: false,
+         isSkipping: false,
+         showdownResults: showdownResults as any
+      });
+      
+      const winStrs = showdownResults.map(w => {
+        const p = handState.players.find(pl => pl.id === w.playerId);
+        return p ? `${p.name} won $${w.amount}` : '';
+      }).filter(s => s).join(', ');
+      get().addLog(`Hand finished. ${winStrs}`);
+      
+      const history = get().tournamentHistory;
+      const snap = get().currentHandSnapshot as HandSnapshot;
+      if (history && snap) {
+           snap.communityCards = [...handState.communityCards];
+           snap.pots = JSON.parse(JSON.stringify(handState.pots));
+           snap.winners = JSON.parse(JSON.stringify(handState.winners || []));
+           snap.players = handState.players.map(p => ({
+             id: p.id,
+             name: p.name,
+             chips: p.chips,
+             holeCards: [...p.holeCards],
+             botStyle: p.botStyle,
+             isEliminated: p.isEliminated
+           }));
+           snap.actions = JSON.parse(JSON.stringify(handState.actions));
+           
+           const existingIdx = history.hands.findIndex(h => h.handNumber === snap.handNumber);
+           if (existingIdx >= 0) {
+             history.hands[existingIdx] = snap;
+           } else {
+             history.hands.push(snap);
+           }
+           history.hands.sort((a, b) => a.handNumber - b.handNumber);
+           
+           // If hero busted in this hand, update placement immediately
+           if (isHeroBusted || heroPlacement) {
+             history.isDNF = false;
+             if (heroPlacement) {
+               history.finalPlacement = heroPlacement.position;
+             } else {
+               const remainingWithChips = handState.players.filter(p => !p.isEliminated && p.chips > 0 && p.id !== 'human').length;
+               history.finalPlacement = remainingWithChips + 1;
+             }
+             saveTournamentHistory(history);
+             get().loadSavedTournaments();
+           }
+           
+           set({ tournamentHistory: history });
+      }
     }
   },
 
@@ -649,9 +686,32 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const history = get().tournamentHistory;
     let savedId: string | null = null;
     const tournamentState = get().tournamentState;
-    
+    const handState = get().handState;
+    const hero = handState?.players.find(p => p.id === 'human');
+
+    if (manager) {
+      manager.eliminatePlayers();
+    }
+
+    const currentPlacements = manager?.state?.placements || tournamentState?.placements || [];
+    const heroPlacement = currentPlacements.find(p => p.playerId === 'human');
+    const isHeroEliminated = (hero && (hero.chips <= 0 || hero.isEliminated)) || Boolean(heroPlacement);
+
     if (history && history.hands && history.hands.length > 0) {
-      if (!tournamentState?.isFinished) {
+      if (isHeroEliminated) {
+        // Hero was eliminated! This is a LEGITIMATE tournament finish, NEVER a DNF!
+        history.isDNF = false;
+        if (heroPlacement) {
+          history.finalPlacement = heroPlacement.position;
+        } else {
+          const remainingWithChips = (handState?.players || []).filter(p => !p.isEliminated && p.chips > 0 && p.id !== 'human').length;
+          history.finalPlacement = remainingWithChips + 1;
+        }
+        saveTournamentHistory(history);
+        savedId = history.id;
+        get().loadSavedTournaments();
+      } else if (!tournamentState?.isFinished) {
+        // Hero voluntarily left while still possessing chips: DNF
         if (shouldSave) {
           history.isDNF = true;
           history.finalPlacement = 'DNF';
@@ -659,26 +719,29 @@ export const useGameStore = create<GameStore>((set, get) => ({
           savedId = history.id;
           get().loadSavedTournaments();
         } else {
-          // If leaving without saving, ensure any previous storage is cleaned up
           deleteTournamentHistory(history.id);
           get().loadSavedTournaments();
         }
       } else {
-        if (!history.finalPlacement || history.finalPlacement === 0) {
-          history.finalPlacement = tournamentState?.placements.find(p => p.playerId === 'human')?.position || 1;
+        // Tournament fully finished
+        history.isDNF = false;
+        if (!history.finalPlacement || history.finalPlacement === 'DNF' || history.finalPlacement === 0) {
+          history.finalPlacement = heroPlacement?.position || 1;
         }
         saveTournamentHistory(history);
         savedId = history.id;
         get().loadSavedTournaments();
       }
     }
-    
+
     get().reset();
     return savedId;
   },
 
   addLog: (message: string) => {
-    set(state => ({ gameLog: [...state.gameLog, message] }));
+    set(state => ({
+      gameLog: [message, ...state.gameLog.slice(0, 49)]
+    }));
   },
   
   reset: () => {
@@ -703,9 +766,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
   
   setAnimationDelay: (ms: number) => {
+    try { localStorage.setItem('poker_animation_delay', ms.toString()); } catch (e) {}
     set({ animationDelay: ms });
   },
   setFoldedAnimationDelay: (ms: number) => {
+    try { localStorage.setItem('poker_folded_delay', ms.toString()); } catch (e) {}
     set({ foldedAnimationDelay: ms });
   }
 }));

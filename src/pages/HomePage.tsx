@@ -1,21 +1,58 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useGameStore } from '../store/gameStore';
 import { GameMode, TournamentConfig, BlindLevel } from '../types';
+
+interface SavedSettings {
+  selectedMode?: GameMode | null;
+  playerCount?: number;
+  startingChips?: number;
+  startBigBlind?: number;
+  handsPerLevel?: number;
+  useAnte?: boolean;
+  postflopTrainer?: boolean;
+}
+
+const SETTINGS_STORAGE_KEY = 'poker_trainer_settings';
+
+function getInitialSettings(): SavedSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return {};
+}
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const startTournament = useGameStore(state => state.startTournament);
   
-  const [selectedMode, setSelectedMode] = useState<GameMode | null>(null);
+  const initialSettings = useMemo(() => getInitialSettings(), []);
+
+  const [selectedMode, setSelectedMode] = useState<GameMode | null>(() => initialSettings.selectedMode || null);
   
   // Config state
-  const [playerCount, setPlayerCount] = useState<number>(6);
-  const [startingChips, setStartingChips] = useState<number>(5000);
-  const [startBigBlind, setStartBigBlind] = useState<number>(50);
-  const [handsPerLevel, setHandsPerLevel] = useState<number>(10);
-  const [useAnte, setUseAnte] = useState<boolean>(false); // Default false for Home Games
-  const [postflopTrainer, setPostflopTrainer] = useState<boolean>(false);
+  const [playerCount, setPlayerCount] = useState<number>(() => initialSettings.playerCount ?? 6);
+  const [startingChips, setStartingChips] = useState<number>(() => initialSettings.startingChips ?? 5000);
+  const [startBigBlind, setStartBigBlind] = useState<number>(() => initialSettings.startBigBlind ?? 50);
+  const [handsPerLevel, setHandsPerLevel] = useState<number>(() => initialSettings.handsPerLevel ?? 10);
+  const [useAnte, setUseAnte] = useState<boolean>(() => initialSettings.useAnte ?? false);
+  const [postflopTrainer, setPostflopTrainer] = useState<boolean>(() => initialSettings.postflopTrainer ?? false);
+
+  useEffect(() => {
+    try {
+      const toSave: SavedSettings = {
+        selectedMode,
+        playerCount,
+        startingChips,
+        startBigBlind,
+        handsPerLevel,
+        useAnte,
+        postflopTrainer
+      };
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(toSave));
+    } catch (e) {}
+  }, [selectedMode, playerCount, startingChips, startBigBlind, handsPerLevel, useAnte, postflopTrainer]);
 
   const effectiveBBs = Math.round(startingChips / startBigBlind);
 
@@ -150,7 +187,7 @@ export const HomePage: React.FC = () => {
             </div>
           </button>
 
-          {/* 4: Hand Review & Data Science (Prominent in same row) */}
+          {/* 4: Hand Review & Analytics (Prominent in same row) */}
           <button 
             onClick={() => navigate('/review')}
             className="!p-6 rounded-3xl border-2 border-emerald-900/60 bg-gradient-to-b from-emerald-950/40 to-slate-900/90 hover:border-emerald-500 transition-all duration-300 text-left flex flex-col h-full group cursor-pointer hover:shadow-[0_0_40px_rgba(16,185,129,0.2)] transform hover:-translate-y-2"
@@ -159,7 +196,7 @@ export const HomePage: React.FC = () => {
               📊
             </div>
             <h3 className="text-xl font-bold text-emerald-300 group-hover:text-emerald-200 transition-colors mb-2">
-              Review & Data Science
+              Review & Analytics
             </h3>
             <p className="text-slate-400 text-xs leading-relaxed flex-1">
               3-Spalten Hand-Replays, interaktiver Turnierverlauf, Chip-Swings, Fehleranalysen und umfassende Statistiken.

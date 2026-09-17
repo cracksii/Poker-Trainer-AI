@@ -7,6 +7,9 @@ import { PokerTable } from '../components/PokerTable';
 import { exportTournamentToJson, exportHandToJson, deduplicateTournament, loadTournamentHistories } from '../store/handHistory';
 import { calculatePlayerPosition } from '../analysis/preflopMatrix';
 import { AICoachModal } from '../components/AICoachModal';
+import { TournamentAICoachModal } from '../components/TournamentAICoachModal';
+import { MarkdownRenderer } from '../components/MarkdownRenderer';
+import { formatTournamentForAI, askTournamentAICoach, getStoredApiKey, getStoredModel } from '../services/geminiService';
 
 interface ReplayFrame {
   street: 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
@@ -28,7 +31,7 @@ export const ReviewHandPage: React.FC = () => {
   const navigate = useNavigate();
   const store = useGameStore();
 
-  const [activeTab, setActiveTab] = useState<'hands' | 'analytics'>('hands');
+  const [activeTab, setActiveTab] = useState<'hands' | 'analytics'>('analytics');
   const [filter, setFilter] = useState<'all' | 'decisions'>('all');
   const [selectedHandNumber, setSelectedHandNumber] = useState<number | null>(null);
   const [showAllHoleCards, setShowAllHoleCards] = useState<boolean>(true);
@@ -57,6 +60,72 @@ export const ReviewHandPage: React.FC = () => {
   const tournament = useMemo(() => {
     return rawTournament ? deduplicateTournament(JSON.parse(JSON.stringify(rawTournament))) : null;
   }, [rawTournament]);
+
+  const allSavedTournaments = useMemo(() => {
+    return loadTournamentHistories();
+  }, [store.savedTournaments]);
+
+  // Tournament AI Coach State
+  const [isTournamentAIModalOpen, setIsTournamentAIModalOpen] = useState<boolean>(false);
+  const [tournamentAISummary, setTournamentAISummary] = useState<string | null>(null);
+  const [isTournamentAILoading, setIsTournamentAILoading] = useState<boolean>(false);
+  const [tournamentAIError, setTournamentAIError] = useState<string | null>(null);
+
+  const handleGenerateTournamentSummary = async () => {
+    if (!tournament || isTournamentAILoading) return;
+    const key = getStoredApiKey();
+    if (!key) {
+      setTournamentAIError('Bitte hinterlege zuerst deinen Gemini API-Key (im Einstellungs-Menü).');
+      return;
+    }
+
+    setIsTournamentAILoading(true);
+    setTournamentAIError(null);
+
+    try {
+      const context = formatTournamentForAI(tournament, allSavedTournaments);
+      const result = await askTournamentAICoach({
+        tournamentContext: context,
+        userMessage: context.initialPrompt,
+        chatHistory: [],
+        apiKey: key,
+        model: getStoredModel()
+      });
+
+      if (result.error) {
+        setTournamentAIError(result.error);
+      } else if (result.text) {
+        setTournamentAISummary(result.text);
+        try {
+          localStorage.setItem(`poker_tourney_ai_summary_${tournament.id}`, result.text);
+        } catch (e) {}
+      }
+    } catch (err: any) {
+      setTournamentAIError(err?.message || 'Fehler beim Abrufen der KI-Zusammenfassung');
+    } finally {
+      setIsTournamentAILoading(false);
+    }
+  };
+
+  // Load cached summary or auto-fetch when entering analytics tab
+  useEffect(() => {
+    if (!tournament) return;
+    const cacheKey = `poker_tourney_ai_summary_${tournament.id}`;
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached && cached.trim()) {
+        setTournamentAISummary(cached.trim());
+        return;
+      }
+    } catch (e) {}
+
+    if (activeTab === 'analytics') {
+      const key = getStoredApiKey();
+      if (key && !tournamentAISummary && !isTournamentAILoading) {
+        handleGenerateTournamentSummary();
+      }
+    }
+  }, [tournament?.id, activeTab]);
 
   useEffect(() => {
     store.loadSavedTournaments();
@@ -899,7 +968,9 @@ export const ReviewHandPage: React.FC = () => {
       })
       .sort((a, b) => b.severity - a.severity);
 
-    // Most Important Hands (Knockouts, Real Bluffs, Major Swings, Big Showdowns) - strictly curated to top 6-8
+    const importantHandsLimit = hands.length < 54 ? 8 : Math.ceil(hands.length * 0.15);
+
+    // Most Important Hands (Knockouts, Real Bluffs, Major Swings, Big Showdowns)
     const importantHands = hands.map((h, idx) => {
       const hero = h.players.find(p => p.id === 'human');
       const prevHand = idx > 0 ? hands[idx - 1] : null;
@@ -961,9 +1032,9 @@ export const ReviewHandPage: React.FC = () => {
         boardCards: h.communityCards || []
       };
     })
-    .filter(h => h.elims.length > 0 || h.isBluff || Math.abs(h.swing) >= Math.max(150, startingChips * 0.25) || (h.boardCards.length === 5 && h.pot >= Math.max(250, startingChips * 0.35)))
+    .filter(h => h.elims.length > 0 || h.isBluff || Math.abs(h.swing) >= Math.max(50, startingChips * 0.1) || (h.boardCards.length >= 3 && h.pot >= Math.max(100, startingChips * 0.15)) || h.importanceScore > 200)
     .sort((a, b) => b.importanceScore - a.importanceScore)
-    .slice(0, 8);
+    .slice(0, importantHandsLimit);
 
     return {
       totalHands,
@@ -1100,7 +1171,7 @@ export const ReviewHandPage: React.FC = () => {
                 activeTab === 'analytics' ? 'bg-indigo-600 text-white shadow' : 'text-gray-400 hover:text-white'
               }`}
             >
-              📊 Data Science & Fehler
+              📊 Analytics
             </button>
           </div>
         </div>
@@ -2410,204 +2481,313 @@ export const ReviewHandPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Tournament AI Coach Summary Card */}
+                  <div className="bg-gray-900 border border-purple-900/40 !p-5 rounded-2xl shadow-xl flex flex-col relative overflow-hidden transition-all hover:border-purple-700/60">
+                    <div className="flex items-start justify-between gap-3 !mb-3 border-b border-gray-800/80 !pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-base shadow-sm shrink-0">
+                          🏆
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-xs font-black text-white uppercase tracking-wider">
+                              KI-Turnieranalyse & Spielstil-Coach
+                            </h4>
+                            <span className="bg-purple-950/80 text-purple-300 text-[10px] font-bold !px-2 !py-0.5 rounded-full border border-purple-800/60">
+                              Gemini AI
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-gray-400 mt-0.5">
+                            Ganzheitliche Bewertung deiner Stärken, Leaks & Entwicklung im Vergleich zu früheren Turnieren
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {tournamentAISummary && (
+                          <button
+                            onClick={() => handleGenerateTournamentSummary()}
+                            disabled={isTournamentAILoading}
+                            className="bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white text-[11px] font-bold !px-2.5 !py-1 rounded-lg border border-gray-700 transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-1"
+                            title="Analyse neu generieren"
+                          >
+                            <span>🔄</span>
+                            <span>Neu analysieren</span>
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setIsTournamentAIModalOpen(true)}
+                          className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold !px-3 !py-1.5 rounded-lg shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <span>💬</span>
+                          <span>Chat öffnen</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Content / States */}
+                    {isTournamentAILoading ? (
+                      <div className="bg-black/30 border border-purple-900/30 rounded-xl !p-6 flex flex-col items-center justify-center text-center text-purple-300">
+                        <div className="w-6 h-6 border-2 border-purple-400 border-t-transparent rounded-full animate-spin !mb-3"></div>
+                        <div className="text-xs font-bold text-white mb-1">Coach analysiert das gesamte Turnier...</div>
+                        <div className="text-[11px] text-gray-400 max-w-sm">
+                          Muster, Street-Accuracies, Leaks und historische Vergleiche werden ausgewertet.
+                        </div>
+                      </div>
+                    ) : tournamentAIError ? (
+                      <div className="bg-rose-950/40 border border-rose-800/50 rounded-xl !p-4 flex items-center justify-between text-xs text-rose-300">
+                        <div>
+                          <div className="font-bold text-rose-200 mb-0.5">Analyse nicht verfügbar</div>
+                          <div className="text-[11px]">{tournamentAIError}</div>
+                        </div>
+                        <button
+                          onClick={() => handleGenerateTournamentSummary()}
+                          className="bg-rose-900/60 hover:bg-rose-800 text-white font-bold !px-3 !py-1.5 rounded-lg text-xs transition-colors cursor-pointer shrink-0 ml-3"
+                        >
+                          Erneut versuchen
+                        </button>
+                      </div>
+                    ) : tournamentAISummary ? (
+                      <div 
+                        onClick={() => setIsTournamentAIModalOpen(true)}
+                        className="group bg-black/40 hover:bg-black/60 border border-gray-800 hover:border-purple-800/60 rounded-xl !p-4 cursor-pointer transition-all flex flex-col gap-2"
+                      >
+                        <div className="max-h-[360px] overflow-y-auto text-xs text-gray-200 leading-relaxed pr-2">
+                          <MarkdownRenderer content={tournamentAISummary} />
+                        </div>
+                        <div className="pt-2 border-t border-gray-800/80 flex items-center justify-between text-[11px] text-purple-300 group-hover:text-purple-200">
+                          <span className="flex items-center gap-1.5">
+                            <span>💡</span>
+                            <span>Klicke hier für den interaktiven Chat mit dem KI-Coach zu deinen Leaks & Fragen.</span>
+                          </span>
+                          <span className="font-bold flex items-center gap-1">
+                            <span>Chat starten</span>
+                            <span>↗</span>
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="bg-black/25 border border-gray-800 rounded-xl !p-5 flex items-center justify-between gap-4">
+                        <div>
+                          <h5 className="text-xs font-bold text-white mb-1">
+                            Ganzheitliche KI-Turnieranalyse anfordern
+                          </h5>
+                          <p className="text-[11px] text-gray-400">
+                            Erhalte eine strukturierte Übersicht deiner Stärken, wiederkehrenden Fehlerquellen und deinen Fortschritt im Vergleich zu früheren Turnieren.
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => handleGenerateTournamentSummary()}
+                          className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold !px-4 !py-2 rounded-xl shadow-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        >
+                          <span>✨</span>
+                          <span>Analyse generieren</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Column 2 (Center 25%): Important Hands */}
-                <div className="lg:col-span-3 bg-gray-900 border border-gray-800 !p-5 rounded-2xl shadow-xl flex flex-col relative">
-                  <div className="!mb-3.5 border-b border-gray-800 !pb-2.5">
-                    <h3 className="text-sm font-black text-white flex items-center gap-1.5 uppercase tracking-wider">
-                      <span>🔥</span> Important Hands ({analytics.importantHands.length})
-                    </h3>
-                    <p className="text-[11px] text-gray-400 mt-0.5">
-                      Key hands: Big pots, swings, bluffs & knockouts.
-                    </p>
-                  </div>
+                <div className="lg:col-span-3 relative min-h-[500px] lg:min-h-0">
+                  <div className="h-full lg:absolute lg:inset-0 bg-gray-900 border border-gray-800 !p-5 rounded-2xl shadow-xl flex flex-col">
+                    <div className="!mb-3.5 border-b border-gray-800 !pb-2.5 shrink-0">
+                      <h3 className="text-sm font-black text-white flex items-center gap-1.5 uppercase tracking-wider">
+                        <span>🔥</span> Important Hands ({analytics.importantHands.length})
+                      </h3>
+                      <p className="text-[11px] text-gray-400 mt-0.5">
+                        Key hands: Big pots, swings, bluffs & knockouts.
+                      </p>
+                    </div>
 
-                  <div className="flex-1 overflow-y-auto !space-y-3 max-h-[760px] !p-2">
-                    {analytics.importantHands.length > 0 ? (
-                      analytics.importantHands.map((item, idx) => (
-                        <div
-                          key={idx}
-                          onMouseEnter={() => setHoveredMistakeHand(item.handNumber)}
-                          onMouseLeave={() => setHoveredMistakeHand(null)}
-                          onClick={() => {
-                            setSelectedHandNumber(item.handNumber);
-                            jumpToStreet('preflop');
-                            setActiveTab('hands');
-                          }}
-                          className={`border !p-3.5 rounded-xl cursor-pointer transition-all group ${
-                            hoveredMistakeHand === item.handNumber || hoveredChartHand === item.handNumber
-                              ? 'relative z-20 bg-amber-950/40 border-amber-500 ring-2 ring-amber-500 shadow-2xl shadow-black/80 scale-[1.01]'
-                              : 'relative z-0 bg-black/40 border-gray-800 hover:border-amber-500/70 hover:bg-black/60 shadow-md'
-                          }`}
-                        >
-                          <div className="flex justify-between items-center !mb-1.5">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-white text-sm group-hover:text-amber-400 transition-colors">
-                                Hand #{item.handNumber}
-                              </span>
-                              <span className="text-xs font-mono text-gray-400 bg-gray-900 !px-2 !py-0.5 rounded border border-gray-800">
-                                Pot: ${item.pot}
+                    <div className="flex-1 min-h-0 overflow-y-auto !space-y-3 !p-2">
+                      {analytics.importantHands.length > 0 ? (
+                        analytics.importantHands.map((item, idx) => (
+                          <div
+                            key={idx}
+                            onMouseEnter={() => setHoveredMistakeHand(item.handNumber)}
+                            onMouseLeave={() => setHoveredMistakeHand(null)}
+                            onClick={() => {
+                              setSelectedHandNumber(item.handNumber);
+                              jumpToStreet('preflop');
+                              setActiveTab('hands');
+                            }}
+                            className={`border !p-3.5 rounded-xl cursor-pointer transition-all group ${
+                              hoveredMistakeHand === item.handNumber || hoveredChartHand === item.handNumber
+                                ? 'relative z-20 bg-amber-950/40 border-amber-500 ring-2 ring-amber-500 shadow-2xl shadow-black/80 scale-[1.01]'
+                                : 'relative z-0 bg-black/40 border-gray-800 hover:border-amber-500/70 hover:bg-black/60 shadow-md'
+                            }`}
+                          >
+                            <div className="flex justify-between items-center !mb-1.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-white text-sm group-hover:text-amber-400 transition-colors">
+                                  Hand #{item.handNumber}
+                                </span>
+                                <span className="text-xs font-mono text-gray-400 bg-gray-900 !px-2 !py-0.5 rounded border border-gray-800">
+                                  Pot: ${item.pot}
+                                </span>
+                              </div>
+
+                              <span className={`text-xs font-black font-mono !px-2 !py-0.5 rounded ${
+                                item.swing > 0 
+                                  ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' 
+                                  : item.swing < 0 
+                                  ? 'bg-rose-950 text-rose-400 border border-rose-800'
+                                  : 'bg-gray-800 text-gray-300'
+                              }`}>
+                                {item.swing > 0 ? `+${item.swing}` : item.swing} Chips
                               </span>
                             </div>
 
-                            <span className={`text-xs font-black font-mono !px-2 !py-0.5 rounded ${
-                              item.swing > 0 
-                                ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' 
-                                : item.swing < 0 
-                                ? 'bg-rose-950 text-rose-400 border border-rose-800'
-                                : 'bg-gray-800 text-gray-300'
-                            }`}>
-                              {item.swing > 0 ? `+${item.swing}` : item.swing} Chips
-                            </span>
-                          </div>
+                            {/* Tags badges */}
+                            <div className="flex flex-wrap gap-1 !mb-2">
+                              {item.tags.map((t, ti) => (
+                                <span key={ti} className={`text-[10px] !px-1.5 !py-0.5 rounded font-bold border ${t.color}`}>
+                                  {t.label}
+                                </span>
+                              ))}
+                            </div>
 
-                          {/* Tags badges */}
-                          <div className="flex flex-wrap gap-1 !mb-2">
-                            {item.tags.map((t, ti) => (
-                              <span key={ti} className={`text-[10px] !px-1.5 !py-0.5 rounded font-bold border ${t.color}`}>
-                                {t.label}
-                              </span>
-                            ))}
-                          </div>
+                            {/* Cards Preview */}
+                            <div className="flex items-center justify-between !mb-2 text-xs bg-black/50 !p-1.5 rounded-lg border border-gray-800/80">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-gray-400 text-[10px] uppercase font-bold">Hole Cards:</span>
+                                <div className="flex gap-1 font-mono font-bold text-xs">
+                                  {item.heroCards.length > 0 ? (
+                                    item.heroCards.map((c, ci) => (
+                                      <span key={ci} className={c.suit === 'hearts' || c.suit === 'diamonds' ? 'text-rose-400' : 'text-slate-200'}>
+                                        {c.rank}{c.suit === 'hearts' ? '♥' : c.suit === 'diamonds' ? '♦' : c.suit === 'clubs' ? '♣' : '♠'}
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="text-gray-500">—</span>
+                                  )}
+                                </div>
+                              </div>
 
-                          {/* Cards Preview */}
-                          <div className="flex items-center justify-between !mb-2 text-xs bg-black/50 !p-1.5 rounded-lg border border-gray-800/80">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-gray-400 text-[10px] uppercase font-bold">Hole Cards:</span>
-                              <div className="flex gap-1 font-mono font-bold text-xs">
-                                {item.heroCards.length > 0 ? (
-                                  item.heroCards.map((c, ci) => (
-                                    <span key={ci} className={c.suit === 'hearts' || c.suit === 'diamonds' ? 'text-rose-400' : 'text-slate-200'}>
-                                      {c.rank}{c.suit === 'hearts' ? '♥' : c.suit === 'diamonds' ? '♦' : c.suit === 'clubs' ? '♣' : '♠'}
+                              {item.boardCards.length > 0 && (
+                                <div className="flex items-center gap-1 font-mono text-[11px] text-gray-300">
+                                  <span className="text-gray-500 text-[10px] uppercase font-bold">Board:</span>
+                                  {item.boardCards.map((c, ci) => (
+                                    <span key={ci} className={c.suit === 'hearts' || c.suit === 'diamonds' ? 'text-rose-400' : 'text-slate-300'}>
+                                      {c.rank}
                                     </span>
-                                  ))
-                                ) : (
-                                  <span className="text-gray-500">—</span>
-                                )}
-                              </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
 
-                            {item.boardCards.length > 0 && (
-                              <div className="flex items-center gap-1 font-mono text-[11px] text-gray-300">
-                                <span className="text-gray-500 text-[10px] uppercase font-bold">Board:</span>
-                                {item.boardCards.map((c, ci) => (
-                                  <span key={ci} className={c.suit === 'hearts' || c.suit === 'diamonds' ? 'text-rose-400' : 'text-slate-300'}>
-                                    {c.rank}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                            {/* Reason / Context */}
+                            <p className="text-[11px] text-gray-300 bg-gray-950/70 !p-2 rounded-lg border border-gray-800/80 leading-relaxed">
+                              {item.reason}
+                            </p>
 
-                          {/* Reason / Context */}
-                          <p className="text-[11px] text-gray-300 bg-gray-950/70 !p-2 rounded-lg border border-gray-800/80 leading-relaxed">
-                            {item.reason}
-                          </p>
-
-                          <div className="text-right !mt-1.5">
-                            <span className="text-[10px] text-amber-400 font-bold group-hover:underline flex items-center justify-end gap-1">
-                              Replay dieser Hand starten →
-                            </span>
+                            <div className="text-right !mt-1.5">
+                              <span className="text-[10px] text-amber-400 font-bold group-hover:underline flex items-center justify-end gap-1">
+                                Replay dieser Hand starten →
+                              </span>
+                            </div>
                           </div>
+                        ))
+                      ) : (
+                        <div className="text-center !py-12 bg-black/20 rounded-2xl border border-gray-800/80 !p-6">
+                          <span className="text-3xl block !mb-2">🃏</span>
+                          <h5 className="font-bold text-gray-300 text-sm">Keine besonderen Hände</h5>
+                          <p className="text-xs text-gray-400 !mt-1">In diesem Turnier gab es keine außergewöhnlichen Chip-Swings oder Bluffs.</p>
                         </div>
-                      ))
-                    ) : (
-                      <div className="text-center !py-12 bg-black/20 rounded-2xl border border-gray-800/80 !p-6">
-                        <span className="text-3xl block !mb-2">🃏</span>
-                        <h5 className="font-bold text-gray-300 text-sm">Keine besonderen Hände</h5>
-                        <p className="text-xs text-gray-400 !mt-1">In diesem Turnier gab es keine außergewöhnlichen Chip-Swings oder Bluffs.</p>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {/* Column 3 (Right 25%): Mistakes & Blunders */}
-                <div className="lg:col-span-3 bg-gray-900 border border-gray-800 !p-5 rounded-2xl shadow-xl flex flex-col relative">
-                  <div className="!mb-3.5 border-b border-gray-800 !pb-2.5">
-                    <h3 className="text-sm font-black text-white flex items-center gap-1.5 uppercase tracking-wider">
-                      <span>🚨</span> Mistakes & Blunders ({analytics.mistakeDecisions.length})
-                    </h3>
-                    <p className="text-[11px] text-gray-400 mt-0.5">
-                      Suboptimal, mistake & blunder decisions.
-                    </p>
-                  </div>
+                <div className="lg:col-span-3 relative min-h-[500px] lg:min-h-0">
+                  <div className="h-full lg:absolute lg:inset-0 bg-gray-900 border border-gray-800 !p-5 rounded-2xl shadow-xl flex flex-col">
+                    <div className="!mb-3.5 border-b border-gray-800 !pb-2.5 shrink-0">
+                      <h3 className="text-sm font-black text-white flex items-center gap-1.5 uppercase tracking-wider">
+                        <span>🚨</span> Mistakes & Blunders ({analytics.mistakeDecisions.length})
+                      </h3>
+                      <p className="text-[11px] text-gray-400 mt-0.5">
+                        Suboptimal, mistake & blunder decisions.
+                      </p>
+                    </div>
 
-                  <div className="flex-1 overflow-y-auto !space-y-3 max-h-[760px] !p-2">
-                    {analytics.mistakeDecisions.length > 0 ? (
-                      analytics.mistakeDecisions.map((m, idx) => (
-                        <div
-                          key={idx}
-                          onMouseEnter={() => setHoveredMistakeHand(m.handNumber)}
-                          onMouseLeave={() => setHoveredMistakeHand(null)}
-                          onClick={() => {
-                            setSelectedHandNumber(m.handNumber);
-                            jumpToStreet(m.street as any);
-                            setActiveTab('hands');
-                          }}
-                          className={`border !p-3.5 rounded-xl cursor-pointer transition-all group ${
-                            hoveredMistakeHand === m.handNumber || hoveredChartHand === m.handNumber
-                              ? 'relative z-20 bg-rose-950/40 border-rose-500 ring-2 ring-rose-500 shadow-2xl shadow-black/80 scale-[1.01]'
-                              : 'relative z-0 bg-black/40 border-rose-900/40 hover:border-rose-500/80 hover:bg-black/60 shadow-md'
-                          }`}
-                        >
-                          <div className="flex justify-between items-center !mb-1.5">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-white text-sm group-hover:text-blue-400 transition-colors">
-                                Hand #{m.handNumber}
-                              </span>
-                              <span className="text-[10px] font-mono uppercase bg-gray-800 text-gray-300 !px-2 !py-0.5 rounded border border-gray-700">
-                                {m.street}
-                              </span>
-                            </div>
+                    <div className="flex-1 min-h-0 overflow-y-auto !space-y-3 !p-2">
+                      {analytics.mistakeDecisions.length > 0 ? (
+                        analytics.mistakeDecisions.map((m, idx) => (
+                          <div
+                            key={idx}
+                            onMouseEnter={() => setHoveredMistakeHand(m.handNumber)}
+                            onMouseLeave={() => setHoveredMistakeHand(null)}
+                            onClick={() => {
+                              setSelectedHandNumber(m.handNumber);
+                              jumpToStreet(m.street as any);
+                              setActiveTab('hands');
+                            }}
+                            className={`border !p-3.5 rounded-xl cursor-pointer transition-all group ${
+                              hoveredMistakeHand === m.handNumber || hoveredChartHand === m.handNumber
+                                ? 'relative z-20 bg-rose-950/40 border-rose-500 ring-2 ring-rose-500 shadow-2xl shadow-black/80 scale-[1.01]'
+                                : 'relative z-0 bg-black/40 border-rose-900/40 hover:border-rose-500/80 hover:bg-black/60 shadow-md'
+                            }`}
+                          >
+                            <div className="flex justify-between items-center !mb-1.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-white text-sm group-hover:text-blue-400 transition-colors">
+                                  Hand #{m.handNumber}
+                                </span>
+                                <span className="text-[10px] font-mono uppercase bg-gray-800 text-gray-300 !px-2 !py-0.5 rounded border border-gray-700">
+                                  {m.street}
+                                </span>
+                              </div>
 
-                            <span className={`text-[10px] !px-2 !py-0.5 rounded font-black uppercase ${
-                              m.analysis?.rating === 'blunder' 
-                                ? 'bg-rose-950 text-rose-400 border border-rose-800' 
-                                : 'bg-orange-950 text-orange-400 border border-orange-800'
-                            }`}>
-                              {m.analysis?.rating} ({m.analysis?.ratingScore || 0}/100)
-                            </span>
-                          </div>
-
-                          {/* Hand Cards & Action Context */}
-                          <div className="flex items-center justify-between !mb-1.5 text-xs">
-                            <div className="flex items-center gap-1.5 font-mono">
-                              <span className="text-gray-400 text-[11px]">Deine Aktion:</span>
-                              <span className="font-bold text-rose-400 capitalize">
-                                {m.action?.action} {m.invested > 0 ? `$${m.invested}` : ''}
+                              <span className={`text-[10px] !px-2 !py-0.5 rounded font-black uppercase ${
+                                m.analysis?.rating === 'blunder' 
+                                  ? 'bg-rose-950 text-rose-400 border border-rose-800' 
+                                  : 'bg-orange-950 text-orange-400 border border-orange-800'
+                              }`}>
+                                {m.analysis?.rating} ({m.analysis?.ratingScore || 0}/100)
                               </span>
                             </div>
 
-                            {m.invested > 0 && (
-                              <span className="text-[10px] font-bold text-amber-400 bg-black/50 !px-2 !py-0.5 rounded border border-gray-800">
-                                Investiert: ${m.invested}
+                            {/* Hand Cards & Action Context */}
+                            <div className="flex items-center justify-between !mb-1.5 text-xs">
+                              <div className="flex items-center gap-1.5 font-mono">
+                                <span className="text-gray-400 text-[11px]">Deine Aktion:</span>
+                                <span className="font-bold text-rose-400 capitalize">
+                                  {m.action?.action} {m.invested > 0 ? `$${m.invested}` : ''}
+                                </span>
+                              </div>
+
+                              {m.invested > 0 && (
+                                <span className="text-[10px] font-bold text-amber-400 bg-black/50 !px-2 !py-0.5 rounded border border-gray-800">
+                                  Investiert: ${m.invested}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="text-[11px] font-mono text-emerald-400 !mb-1.5">
+                              Beste Aktion: <b className="capitalize">{m.analysis?.optimalAction}</b>
+                            </div>
+
+                            <p className="text-[11px] text-gray-300 bg-gray-950/70 !p-2 rounded-lg border border-gray-800/80 leading-relaxed line-clamp-2">
+                              {m.analysis?.explanation}
+                            </p>
+
+                            <div className="text-right !mt-1.5">
+                              <span className="text-[10px] text-blue-400 font-bold group-hover:underline flex items-center justify-end gap-1">
+                                Replay dieser Hand ansehen →
                               </span>
-                            )}
+                            </div>
                           </div>
-
-                          <div className="text-[11px] font-mono text-emerald-400 !mb-1.5">
-                            Beste Aktion: <b className="capitalize">{m.analysis?.optimalAction}</b>
-                          </div>
-
-                          <p className="text-[11px] text-gray-300 bg-gray-950/70 !p-2 rounded-lg border border-gray-800/80 leading-relaxed line-clamp-2">
-                            {m.analysis?.explanation}
-                          </p>
-
-                          <div className="text-right !mt-1.5">
-                            <span className="text-[10px] text-blue-400 font-bold group-hover:underline flex items-center justify-end gap-1">
-                              Replay dieser Hand ansehen →
-                            </span>
-                          </div>
+                        ))
+                      ) : (
+                        <div className="text-center !py-12 bg-black/20 rounded-2xl border border-gray-800/80 !p-6">
+                          <span className="text-3xl block !mb-2">🏆</span>
+                          <h5 className="font-bold text-emerald-400 text-sm">Keine gravierenden Fehler!</h5>
+                          <p className="text-xs text-gray-400 !mt-1">Du hast in diesem Turnier keine groben Schnitzer oder Blunder gemacht.</p>
                         </div>
-                      ))
-                    ) : (
-                      <div className="text-center !py-12 bg-black/20 rounded-2xl border border-gray-800/80 !p-6">
-                        <span className="text-3xl block !mb-2">🏆</span>
-                        <h5 className="font-bold text-emerald-400 text-sm">Keine gravierenden Fehler!</h5>
-                        <p className="text-xs text-gray-400 !mt-1">Du hast in diesem Turnier keine groben Schnitzer oder Blunder gemacht.</p>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -2626,6 +2806,17 @@ export const ReviewHandPage: React.FC = () => {
           activeDecision={activeStreetDecision}
           isOpen={isAICoachOpen}
           onClose={() => setIsAICoachOpen(false)}
+        />
+      )}
+
+      {/* Tournament AI Coach Chat Modal */}
+      {tournament && (
+        <TournamentAICoachModal
+          tournament={tournament}
+          allTournaments={allSavedTournaments}
+          isOpen={isTournamentAIModalOpen}
+          onClose={() => setIsTournamentAIModalOpen(false)}
+          initialSummary={tournamentAISummary}
         />
       )}
 

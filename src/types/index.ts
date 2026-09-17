@@ -207,4 +207,5 @@ export interface AnalysisContext {
   blindLevel: BlindLevel;
   canRaise?: boolean;
   validActions?: ActionType[];
+  equity?: number;
 }

@@ -39,7 +39,14 @@ export const GamePage: React.FC = () => {
   const heroCurrentBet = hero ? hero.currentBet : 0;
   const isHeroFolded = Boolean(hero?.folded);
   const isHeroAllIn = Boolean(hero?.allIn || (hero && hero.chips === 0 && !hero.folded));
-  const isHeroEliminated = Boolean(hero?.isEliminated);
+  const heroPlacement = tournamentState?.placements?.find(p => p.playerId === 'human');
+  const isHeroEliminated = Boolean(
+    hero?.isEliminated || 
+    (hero && hero.chips <= 0 && handState.phase === 'hand_complete') ||
+    Boolean(heroPlacement)
+  );
+  const heroPlacementPosition = heroPlacement?.position || 
+    (typeof store.tournamentHistory?.finalPlacement === 'number' ? store.tournamentHistory.finalPlacement : null);
   const isPlayerTurn = Boolean(store.isPlayerTurn && !isHeroFolded && !isHeroAllIn && !isHeroEliminated);
 
   const maxBet = Math.max(0, ...handState.players.map(p => p.currentBet));
@@ -66,6 +73,12 @@ export const GamePage: React.FC = () => {
   const totalPot = handState.pots.reduce((sum, p) => sum + p.amount, 0);
 
   const handleNextHand = () => {
+    if (isHeroEliminated) {
+      const savedId = store.leaveTournament(true);
+      if (savedId) navigate(`/review/${savedId}`);
+      else navigate('/review');
+      return;
+    }
     store.startNextHand();
   };
 
@@ -415,12 +428,16 @@ export const GamePage: React.FC = () => {
           >
             <div className="flex items-center gap-3 pb-3 border-b border-gray-800">
               <div className="w-10 h-10 rounded-xl bg-rose-950/80 border border-rose-800/80 flex items-center justify-center text-xl">
-                🚪
+                {isHeroEliminated ? '💀' : '🚪'}
               </div>
               <div>
-                <h3 className="text-lg font-bold text-white">Turnier verlassen?</h3>
+                <h3 className="text-lg font-bold text-white">
+                  {isHeroEliminated ? 'Turnier beendet' : 'Turnier verlassen?'}
+                </h3>
                 <p className="text-xs text-gray-400">
-                  {store.tournamentHistory?.hands && store.tournamentHistory.hands.length > 0
+                  {isHeroEliminated 
+                    ? (heroPlacementPosition ? `Du hast den ${heroPlacementPosition}. Platz belegt.` : 'Du bist aus dem Turnier ausgeschieden.')
+                    : store.tournamentHistory?.hands && store.tournamentHistory.hands.length > 0
                     ? `${store.tournamentHistory.hands.length} gespielte Hände in dieser Session.`
                     : 'Das aktuelle Spiel wird beendet.'}
                 </p>
@@ -428,7 +445,9 @@ export const GamePage: React.FC = () => {
             </div>
 
             <p className="text-sm text-gray-300 leading-relaxed">
-              Möchtest du das laufende Spiel wirklich verlassen? Nicht beendete Runden werden nur gespeichert, wenn du auf <strong>Speichern & Direkt zum Review</strong> klickst. Beim Verlassen ohne Speichern wird die Runde verworfen.
+              {isHeroEliminated 
+                ? 'Dein Turnier ist beendet. Klicke auf Speichern, um alle Hände und deine Statistiken in der Review- & Analytics-Ansicht zu analysieren.'
+                : 'Möchtest du das laufende Spiel wirklich vorzeitig verlassen? Nicht beendete Runden werden nur gespeichert, wenn du auf Speichern & Direkt zum Review klickst. Beim Verlassen ohne Speichern wird die Runde verworfen.'}
             </p>
 
             <div className="space-y-2.5 pt-2">
@@ -591,15 +610,27 @@ export const GamePage: React.FC = () => {
       {/* Hand Complete Button & Keyboard Shortcut Hint */}
       {handState.phase === 'hand_complete' && !isTournamentOver && !currentAnalysis && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50">
-          <button
-            onClick={handleNextHand}
-            className="!px-8 !py-4 bg-green-600 hover:bg-green-500 text-white font-black text-lg rounded-2xl shadow-2xl transition-all transform hover:scale-105 active:scale-95 flex items-center gap-3 cursor-pointer"
-          >
-            <span>Nächste Hand spielen</span>
-            <span className="!p-1 text-xs bg-green-900/80 px-2.5 py-1 rounded-md border border-green-400/40 text-green-200 font-mono uppercase tracking-wider">
-              Space / Enter ↵
-            </span>
-          </button>
+          {isHeroEliminated ? (
+            <button
+              onClick={handleNextHand}
+              className="!px-8 !py-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-lg rounded-2xl shadow-2xl transition-all transform hover:scale-105 active:scale-95 flex items-center gap-3 cursor-pointer"
+            >
+              <span>💀 Ausgeschieden ({heroPlacementPosition ? `${heroPlacementPosition}. Platz` : 'Ergebnis'}) – Zur Analyse</span>
+              <span className="!p-1 text-xs bg-emerald-950/80 px-2.5 py-1 rounded-md border border-emerald-400/40 text-emerald-200 font-mono uppercase tracking-wider">
+                Space / Enter ↵
+              </span>
+            </button>
+          ) : (
+            <button
+              onClick={handleNextHand}
+              className="!px-8 !py-4 bg-green-600 hover:bg-green-500 text-white font-black text-lg rounded-2xl shadow-2xl transition-all transform hover:scale-105 active:scale-95 flex items-center gap-3 cursor-pointer"
+            >
+              <span>Nächste Hand spielen</span>
+              <span className="!p-1 text-xs bg-green-900/80 px-2.5 py-1 rounded-md border border-green-400/40 text-green-200 font-mono uppercase tracking-wider">
+                Space / Enter ↵
+              </span>
+            </button>
+          )}
         </div>
       )}
 

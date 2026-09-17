@@ -30,8 +30,10 @@ export function evaluateDecision(
   const bigBlind = blindLevel?.bigBlind || 10;
   const smallBlind = blindLevel?.smallBlind || 5;
 
-  // 1. Calculate raw equity using Monte Carlo
-  let { equity } = calculateEquity(holeCards, communityCards, opponentCount, 10000);
+  // 1. Calculate raw equity (reuse context.equity if provided, e.g. for fast historical re-evaluations)
+  let equity = context.equity !== undefined 
+    ? context.equity 
+    : calculateEquity(holeCards, communityCards, opponentCount, 10000).equity;
   const handStructure = analyzeHandStructure(holeCards, communityCards, street, pot, toCall);
 
   // Range adjustment postflop: Opponents don't hold random 52 cards on Flop/Turn/River;
@@ -207,6 +209,11 @@ export function evaluateDecision(
     }
   }
 
+  // Cap calculated optimalAmount to player's actual stack
+  if (optimalAmount > 0 && playerChips > 0) {
+    optimalAmount = Math.min(optimalAmount, playerChips);
+  }
+
   // Absolute safety guard: If optimalAction is aggressive but raising/betting is impossible, fall back to call or check
   if (['raise', 'bet'].includes(optimalAction) && !canRaise) {
     optimalAction = toCall > 0 ? 'call' : 'check';
@@ -224,9 +231,20 @@ export function evaluateDecision(
   const isOptimalPassive = ['call', 'check'].includes(optimalAction);
 
   const isFold = playerAction.action === 'fold';
+  const isPlayerAllIn = playerAction.action === 'all_in' || (playerAction.amount > 0 && playerAction.amount >= playerChips);
 
+  // Special Case 0: Player goes all-in when aggressive action is optimal or when calling puts player all-in
+  if (isPlayerAllIn && (isOptimalAggressive || (optimalAction === 'call' && toCall >= playerChips))) {
+    rating = 'optimal';
+    ratingScore = 100;
+  }
+  // Special Case 0b: Facing an all-in or cannot raise (canRaise === false), calling with sufficient equity is optimal
+  else if (!canRaise && playerAction.action === 'call' && optimalAction === 'call') {
+    rating = 'optimal';
+    ratingScore = 100;
+  }
   // Case 1: Both chose an aggressive action (bet / raise / all_in)
-  if (isPlayerAggressive && isOptimalAggressive) {
+  else if (isPlayerAggressive && isOptimalAggressive) {
     if (optimalAmount > 0 && playerAction.amount > 0) {
       const diffRatio = Math.abs(playerAction.amount - optimalAmount) / optimalAmount;
       if (diffRatio <= 0.35) {

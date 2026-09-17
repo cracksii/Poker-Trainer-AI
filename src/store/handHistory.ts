@@ -1,4 +1,5 @@
-import { TournamentHistory, HandSnapshot, DecisionRecord } from '../types/index';
+import { TournamentHistory, HandSnapshot, DecisionRecord, AnalysisContext } from '../types/index';
+import { evaluateDecision } from '../analysis/decisionEvaluator';
 
 export function deduplicateTournament(tournament: TournamentHistory): TournamentHistory {
   if (!tournament) return tournament;
@@ -21,6 +22,62 @@ export function deduplicateTournament(tournament: TournamentHistory): Tournament
     }
   });
   tournament.playerDecisions = Array.from(decisionsMap.values());
+
+  // Re-evaluate stored decision records to apply latest evaluator fixes (e.g. all-in opponent / short stack caps)
+  (tournament.playerDecisions || []).forEach(d => {
+    if (d && d.gameState && d.action && d.street) {
+      const handSnap = (tournament.hands || []).find(h => h.handNumber === d.handNumber);
+      const blindLevel = handSnap?.blindLevel || tournament.config?.blindLevels?.[0] || { smallBlind: 25, bigBlind: 50, ante: 0, duration: 10 };
+      const opponentCount = d.gameState.activePlayers ? Math.max(1, d.gameState.activePlayers - 1) : 1;
+
+      let canRaise: boolean | undefined = undefined;
+      if (handSnap) {
+        const activeOtherPlayers = (handSnap.players || []).filter(p => p.id !== 'human' && !p.isEliminated);
+        const nonAllInOthers = activeOtherPlayers.filter(p => p.chips > 0);
+        if (nonAllInOthers.length === 0) {
+          canRaise = false;
+        }
+      }
+
+      const context: AnalysisContext = {
+        holeCards: d.gameState.holeCards || [],
+        communityCards: d.gameState.communityCards || [],
+        pot: d.gameState.pot || 0,
+        toCall: d.gameState.toCall || 0,
+        playerChips: d.gameState.playerChips || 0,
+        opponentCount,
+        position: d.gameState.position || 'CO',
+        street: d.street,
+        actions: handSnap?.actions || [[], [], [], []],
+        blindLevel,
+        canRaise,
+        equity: d.analysis?.equity
+      };
+
+      try {
+        d.analysis = evaluateDecision(context, {
+          action: d.action.action,
+          amount: d.action.amount || 0
+        });
+      } catch (err) {
+        // Keep existing analysis if re-evaluation fails
+      }
+    }
+  });
+
+  // Auto-heal tournaments falsely marked as DNF when Hero actually busted with 0 chips
+  if (tournament.finalPlacement === 'DNF' || tournament.isDNF) {
+    const sortedHands = tournament.hands || [];
+    if (sortedHands.length > 0) {
+      const lastHand = sortedHands[sortedHands.length - 1];
+      const hero = lastHand.players?.find(p => p.id === 'human');
+      if (hero && hero.chips <= 0) {
+        const remainingWithChips = (lastHand.players || []).filter(p => p.chips > 0 && p.id !== 'human').length;
+        tournament.finalPlacement = remainingWithChips + 1;
+        tournament.isDNF = false;
+      }
+    }
+  }
 
   return tournament;
 }
